@@ -1,0 +1,1073 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>coco_agent · 群聊 · 界面原型 v2（coco 中枢）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f2ede4; --side:#f5f1e8; --chat:#f9f6f0; --panel:#faf7f2; --white:#fffdfa;
+  --ink:#231f1b; --ink2:#4d463e; --muted:#8a8073; --line:#e6dfd3; --line2:#efe9df;
+  --accent:#b85c38; --accent2:#8f4425; --accent-soft:#f5e6dc; --accent-line:#e9d2c1;
+  --ok:#3f7a5a; --ok-soft:#e7f0e9; --bad:#b0453d;
+  --sans:'Outfit','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;
+  --mono:'JetBrains Mono','Cascadia Mono','Consolas','Microsoft YaHei',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font-family:var(--sans);font-size:14px;line-height:1.55;color:var(--ink);
+  background:radial-gradient(900px 500px at 5% -10%,rgba(184,92,56,.08),transparent 62%),radial-gradient(800px 500px at 100% 0%,rgba(47,111,99,.06),transparent 60%),var(--bg);
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;padding:16px;min-height:100dvh;
+}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}
+button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1,h2,h3,h4,p{margin:0}
+svg{display:block;flex:none}
+code{font-family:var(--mono);font-size:.9em;background:#f0eae0;padding:1px 5px;border-radius:5px;color:#5c4a3c}
+.mono{font-family:var(--mono)}
+[hidden]{display:none !important}
+
+.shell{
+  width:100%;max-width:1440px;margin:0 auto;height:calc(100dvh - 32px);min-height:640px;
+  background:var(--chat);border:1px solid #e1d9cb;border-radius:20px;
+  box-shadow:0 22px 54px -28px rgba(45,35,25,.32),0 4px 14px -8px rgba(45,35,25,.10);
+  overflow:hidden;display:grid;grid-template-columns:248px minmax(0,1fr) 344px;
+}
+
+.avatar{width:30px;height:30px;border-radius:9px;background:var(--c,#b85c38);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:600;font-size:12px;flex:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);user-select:none;line-height:1}
+.avatar.me{background:#2b2622;color:#fbefe2}
+
+.side{background:linear-gradient(180deg,#f6f2ea,#f3eee5);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:12px 10px 10px;gap:12px}
+.side-top{display:flex;align-items:center;justify-content:space-between;padding:2px 6px 2px 8px}
+.brand{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:14.5px;letter-spacing:-.01em}
+.brand svg{width:24px;height:24px}
+.iconbtn{width:30px;height:30px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink2);transition:background .18s,color .18s;flex:none}
+.iconbtn:hover{background:#eae3d7;color:var(--ink)}
+.sec-head{display:flex;align-items:center;justify-content:space-between;padding:0 8px 6px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--muted)}
+.sec-count{font-family:var(--mono);font-size:10.5px;font-weight:500;color:var(--accent2);background:var(--accent-soft);border-radius:999px;padding:0 6px;line-height:17px}
+.run-list,.grouplist{display:flex;flex-direction:column;gap:3px}
+.run-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:8px;border-radius:12px;border:1px solid transparent;transition:background .18s,border-color .18s,box-shadow .18s}
+.run-item:hover{background:#eee8dd}
+.run-item.active{background:#fffdf9;border-color:#e3dacb;box-shadow:0 2px 8px rgba(35,31,27,.05)}
+.run-item .avatar{width:34px;height:34px;border-radius:10px;font-size:13px}
+.run-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px;line-height:1.35}
+.run-name{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+.run-state{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.run-item.active .run-state{color:var(--accent2)}
+.run-empty{font-size:11.5px;color:var(--muted);padding:6px 8px}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid #d9c9b9;border-top-color:var(--accent);animation:spin 1s linear infinite;flex:none;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+.group-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:8px;border-radius:12px;border:1px solid transparent;transition:background .18s,border-color .18s,box-shadow .18s}
+.group-item:hover{background:#eee8dd}
+.group-item.active{background:#fffdf9;border-color:#e3dacb;box-shadow:0 2px 8px rgba(35,31,27,.05)}
+.group-avatar{width:38px;height:38px;border-radius:11px;background:#fffdf9;border:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:5px;flex:none}
+.group-avatar i{display:block;border-radius:3px}
+.g-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;line-height:1.35}
+.g-name{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-prev{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g-time{font-size:10px;color:#a79c8f;font-family:var(--mono);align-self:flex-start;margin-top:2px}
+.side-foot{margin-top:auto;display:flex;align-items:center;gap:8px;padding:8px 8px 2px;font-size:11.5px;color:var(--muted)}
+.side-foot .avatar{width:26px;height:26px;border-radius:8px;font-size:11px}
+.side-foot .foot-note{margin-left:auto;font-size:10px;color:#b1a699}
+
+.chat{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--chat);position:relative}
+.chat-head{flex:0 0 auto;height:50px;display:flex;align-items:center;justify-content:space-between;padding:0 12px 0 22px;border-bottom:1px solid var(--line2);background:#fbf8f3}
+.ch-left{display:flex;align-items:baseline;gap:8px;min-width:0}
+.ch-left h1{font-size:15px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch-count{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.notice{flex:0 0 auto;border-bottom:1px solid var(--line2);background:#fbf8f3}
+.notice-bar{display:flex;align-items:center;gap:7px;width:100%;padding:8px 18px 8px 22px;text-align:left;font-size:12px;color:var(--ink2);transition:background .18s}
+.notice-bar:hover{background:#f6f1e8}
+.notice-bar > svg:first-child{color:var(--accent);width:13px;height:13px}
+.notice-tag{font-size:11px;font-weight:600;color:var(--accent2);background:var(--accent-soft);border-radius:5px;padding:0 6px;line-height:18px;flex:none}
+.notice-text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nchev{color:#a79c8f;transition:transform .2s}
+.notice-bar[aria-expanded="true"] .nchev{transform:rotate(90deg)}
+.notice-more{padding:2px 22px 12px 56px;font-size:12px;color:var(--ink2);line-height:1.6}
+.notice-more b{font-weight:600;color:var(--ink)}
+.notice-more ul{margin:3px 0 6px;padding-left:16px}
+.notice-more li{margin:1px 0}
+.notice-more .nm{font-size:11px;color:var(--muted)}
+.stream{flex:1;min-height:0;overflow-y:auto;padding:10px 22px 6px;display:flex;flex-direction:column;gap:8px}
+.stream.is-scrolled{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 16px);mask-image:linear-gradient(to bottom,transparent 0,#000 16px)}
+.tsep{display:flex;justify-content:center;padding:0}
+.tsep span{font-family:var(--mono);font-size:10px;color:#a79c8f;background:#f1ece3;border-radius:999px;padding:1px 8px;line-height:16px}
+.msg{display:flex;gap:9px;align-items:flex-start;max-width:100%;animation:rise .25s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.msg .avatar{width:30px;height:30px;border-radius:9px;font-size:12px;margin-top:17px}
+.msg.me{flex-direction:row;justify-content:flex-end}
+.msg.me .avatar{margin-top:2px}
+.msg.me .mwrap{display:flex;flex-direction:column;align-items:flex-end;max-width:72%;min-width:0}
+.msg.me .bubble{background:#2b2521;color:#f9f2e8;border-radius:14px 14px 4px 14px;padding:7px 12px;font-size:13.5px;line-height:1.6;box-shadow:0 6px 14px -10px rgba(43,37,33,.5);word-break:break-word}
+.msg.me .bubble .mention{background:rgba(255,255,255,.14);color:#ffe6d3;margin:0 1px}
+.msg.agent .mwrap{max-width:82%;min-width:0;display:flex;flex-direction:column;align-items:flex-start}
+.mname{font-size:11px;color:var(--muted);margin:0 0 3px 2px;line-height:1.2}
+.msg.agent .bubble{background:#fffdfa;border:1px solid #e8e1d5;border-radius:4px 14px 14px 14px;padding:7px 12px;font-size:13.5px;line-height:1.65;color:#2f2a25;box-shadow:0 1px 4px rgba(35,31,27,.03);word-break:break-word}
+.mention{color:var(--accent2);font-weight:500;background:var(--accent-soft);border-radius:5px;padding:0 4px;margin:0 1px}
+.msg .bubble strong{font-weight:600;color:var(--ink)}
+.bubble-links{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px;margin-top:6px;padding-top:6px;border-top:1px dashed var(--line2)}
+.tlink{font-size:12px;font-weight:500;color:var(--accent2);display:inline-flex;align-items:center;gap:3px;padding:1px 0;border-radius:4px;transition:color .18s}
+.tlink:hover{color:var(--accent);text-decoration:underline}
+.composer{flex:0 0 auto;padding:5px 22px 12px;background:linear-gradient(180deg,rgba(249,246,240,0),var(--chat) 14px)}
+.inputwrap{display:flex;align-items:flex-end;gap:8px;background:#fffdfa;border:1px solid #ddd4c6;border-radius:14px;padding:7px 8px 7px 14px;box-shadow:0 4px 12px -9px rgba(35,31,27,.22);transition:border-color .18s,box-shadow .18s}
+.inputwrap:focus-within{border-color:#cfa588;box-shadow:0 0 0 3px rgba(184,92,56,.09)}
+.inputwrap textarea{flex:1;min-width:0;border:0;outline:none;resize:none;background:transparent;font:inherit;font-size:13.5px;line-height:1.55;color:var(--ink);padding:4px 0;max-height:110px;min-height:26px}
+.inputwrap textarea::placeholder{color:#a89e91}
+.sendbtn{width:32px;height:32px;border-radius:10px;background:var(--accent);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none;transition:background .18s}
+.sendbtn:hover{background:var(--accent2)}
+
+.panel{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;min-width:0}
+.ptabs{flex:0 0 auto;display:flex;gap:4px;padding:10px 14px 0;border-bottom:1px solid var(--line)}
+.ptab{position:relative;padding:7px 9px 10px;font-size:12.5px;font-weight:600;color:var(--muted);border-radius:8px 8px 0 0;transition:color .18s,background .18s}
+.ptab:hover{color:var(--ink);background:rgba(255,255,255,.5)}
+.ptab.active{color:var(--ink)}
+.ptab.active::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;border-radius:2px;background:var(--accent)}
+.pbody{flex:1;min-height:0;overflow-y:auto;padding:14px 14px 18px}
+
+.run-head{display:flex;gap:11px;align-items:flex-start;padding:2px 2px 10px}
+.run-head .avatar{width:44px;height:44px;border-radius:13px;font-size:17px}
+.run-id{min-width:0;flex:1}
+.run-nameline{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.run-id h3{font-size:15.5px;font-weight:600;line-height:1.3}
+.run-role{font-size:11.5px;color:var(--muted);margin-top:1px}
+.status{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;border-radius:999px;padding:1px 8px;white-space:nowrap;line-height:18px}
+.status.running{background:var(--accent-soft);color:var(--accent2);border:1px solid var(--accent-line)}
+.status.running .spin{width:9px;height:9px;border-width:1.5px;border-color:#e3c8b6;border-top-color:var(--accent)}
+.status.done{background:var(--ok-soft);color:#2f6147;border:1px solid #cfe2d6}
+.run-task{margin:6px 2px 0;font-size:12.5px;color:var(--ink2);line-height:1.55}
+.run-task b{font-weight:600;color:var(--ink)}
+.run-elapsed{margin:2px 2px 0;font-size:11px;color:var(--muted);font-family:var(--mono)}
+.steps{margin:14px 2px 0;padding:0;list-style:none;position:relative}
+.steps::before{content:"";position:absolute;left:8px;top:8px;bottom:14px;width:1.5px;background:var(--line);border-radius:2px}
+.rstep{position:relative;display:flex;gap:10px;padding-bottom:13px}
+.rstep:last-child{padding-bottom:0}
+.sdot{width:17px;height:17px;border-radius:50%;background:var(--panel);border:1.5px solid var(--line);display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:2px;position:relative;z-index:1;color:transparent}
+.rstep.done .sdot{background:var(--ok-soft);border-color:#a9c9b6;color:var(--ok)}
+.rstep.active .sdot{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.rstep.todo .sdot{border-color:#d9d0c2}
+.rstep .stext{min-width:0;flex:1}
+.rstep .stitle{font-size:12.5px;font-weight:500;color:var(--ink);line-height:1.45}
+.rstep.todo .stitle{color:var(--muted);font-weight:400}
+.rstep .smeta{font-size:11px;color:var(--muted);margin-top:1px;line-height:1.5}
+.rstep.active .smeta{color:var(--accent2)}
+.run-note{margin:14px 2px 0;padding-top:10px;border-top:1px dashed var(--line);font-size:11px;color:var(--muted);line-height:1.55}
+
+.isec + .isec{margin-top:15px;padding-top:13px;border-top:1px solid var(--line2)}
+.ih{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--muted);margin-bottom:7px}
+.ih span:last-child{font-family:var(--mono);font-weight:500;font-size:10.5px;color:#a79c8f}
+.goal-txt{font-size:12.5px;color:var(--ink);line-height:1.6}
+.crit{margin:6px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}
+.crit li{font-size:11.5px;color:var(--ink2);padding-left:12px;position:relative;line-height:1.5}
+.crit li::before{content:"";position:absolute;left:2px;top:8px;width:4px;height:4px;border-radius:50%;background:var(--accent);opacity:.75}
+.mlist{display:flex;flex-direction:column;gap:1px}
+.mrow{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px;border-radius:9px;transition:background .18s}
+button.mrow:hover{background:#fffdf9}
+.mrow .avatar{width:26px;height:26px;border-radius:8px;font-size:11px}
+.mname2{font-size:12.5px;font-weight:500;color:var(--ink);white-space:nowrap}
+.mrole2{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mtail{margin-left:auto;font-size:10.5px;color:var(--muted);display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex:none}
+.mtail.working{color:var(--accent2)}
+.mtail .sd{width:5px;height:5px;border-radius:50%;background:#b9ae9f;flex:none}
+.mtail.working .sd{background:var(--accent)}
+.todo{display:flex;align-items:flex-start;gap:7px;padding:4px 6px;font-size:12px;color:var(--ink2);line-height:1.45}
+.todo svg{width:13px;height:13px;margin-top:3px;flex:none}
+.todo.done{color:#5d554c}
+.todo.done svg{color:var(--ok)}
+.todo.active svg{color:var(--accent)}
+.todo.todo-i svg{color:#b9ae9f}
+.todo .tby{margin-left:auto;font-size:10.5px;color:var(--muted);white-space:nowrap;padding-left:8px;flex:none}
+.frow{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px;border-radius:9px;transition:background .18s}
+button.frow:hover{background:#fffdf9}
+.frow .fic{width:24px;height:24px;border-radius:7px;background:#f0eae0;color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.frow .fmain{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.frow .fname{font-family:var(--mono);font-size:11.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frow .fdesc{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frow .fstat{font-family:var(--mono);font-size:10.5px;display:inline-flex;gap:4px;flex:none}
+.plus{color:var(--ok)} .minus{color:var(--bad)}
+.frow[aria-disabled="true"]{opacity:.6}
+
+.backlink{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--muted);padding:2px 5px;border-radius:6px;margin:0 0 10px 2px;transition:color .18s,background .18s}
+.backlink:hover{color:var(--accent2);background:var(--accent-soft)}
+.prof-head{display:flex;gap:11px;align-items:flex-start;padding:0 2px 12px}
+.prof-head .avatar{width:46px;height:46px;border-radius:14px;font-size:18px}
+.prof-head h3{font-size:15.5px;display:flex;align-items:center;gap:7px;flex-wrap:wrap;line-height:1.35}
+.ptag{font-size:11px;font-weight:500;color:var(--accent2);background:var(--accent-soft);border:1px solid var(--accent-line);border-radius:999px;padding:0 7px;line-height:18px}
+.pquote{font-size:12px;color:var(--ink2);line-height:1.6;margin-top:3px}
+.kv{margin:0;display:grid;grid-template-columns:46px minmax(0,1fr);column-gap:9px}
+.kv dt{font-size:11px;color:var(--muted);padding:8px 0;border-top:1px dashed var(--line)}
+.kv dd{margin:0;font-size:12px;color:var(--ink2);padding:8px 0;border-top:1px dashed var(--line);line-height:1.55;min-width:0}
+.kv dd ul{margin:0;padding-left:14px;display:flex;flex-direction:column;gap:2px}
+.kv dd ul li::marker{color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.tagchip{font-family:var(--mono);font-size:10.5px;padding:1px 6px;border-radius:5px;background:#fff;border:1px solid var(--line);color:var(--ink2)}
+.prof-actions{margin-top:13px;padding-top:12px;border-top:1px dashed var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;font-size:12px;font-weight:600;padding:6px 12px;border-radius:9px;border:1px solid transparent;transition:background .18s,border-color .18s;white-space:nowrap}
+.btn.primary{background:var(--accent);color:#fffdf8}
+.btn.primary:hover{background:var(--accent2)}
+.btn.ghost{background:#fff;border-color:var(--line);color:var(--ink2)}
+.btn.ghost:hover{background:#f6f1e8}
+
+.backdrop{position:fixed;inset:0;background:rgba(38,31,25,.34);backdrop-filter:blur(3px);z-index:40}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(500px,94vw);background:#fffdf9;z-index:50;display:flex;flex-direction:column;border-left:1px solid #e2d8c8;box-shadow:-18px 0 48px -22px rgba(30,22,15,.35);animation:slidein .22s cubic-bezier(.2,.7,.2,1) both}
+@keyframes slidein{from{transform:translateX(20px);opacity:0}to{transform:none;opacity:1}}
+.sheethead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:16px 18px 12px;border-bottom:1px solid var(--line2)}
+.sheethead h3{font-size:15px;margin-top:2px}
+.sheethead .path{font-family:var(--mono);font-size:10.5px;color:var(--muted);margin-top:3px}
+.sheet-eyebrow{font-size:10.5px;font-weight:600;letter-spacing:.06em;color:var(--accent2)}
+.sheetbody{flex:1;min-height:0;overflow:auto;padding:13px 18px;display:flex;flex-direction:column;gap:8px}
+#yamlEditor{width:100%;flex:1;min-height:320px;border:1px solid #ddd4c6;border-radius:11px;background:#fbf8f2;padding:12px 13px;font-family:var(--mono);font-size:11.5px;line-height:1.65;color:#3b332b;outline:none;resize:vertical;white-space:pre-wrap;word-break:break-word}
+#yamlEditor:focus{border-color:#cfa588;box-shadow:0 0 0 3px rgba(184,92,56,.09)}
+.sheetfoot{display:flex;justify-content:flex-end;gap:8px;padding:11px 18px;border-top:1px solid var(--line2);background:#fbf8f2}
+.tiny{font-size:11px;color:var(--muted);line-height:1.5}
+.modal{position:fixed;inset:0;z-index:60;background:rgba(38,31,25,.36);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:20px}
+.modalcard{width:min(720px,100%);max-height:min(82dvh,740px);background:#fffdf9;border:1px solid #e2d8c8;border-radius:16px;box-shadow:0 28px 70px -24px rgba(28,21,15,.5);display:flex;flex-direction:column;overflow:hidden}
+.modalhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:13px 15px 11px;border-bottom:1px solid var(--line2)}
+.modalhead h3{font-size:13px;margin-top:2px;word-break:break-all}
+.modalbody{overflow:auto;padding:13px 15px 16px}
+.diff{margin:0;font-family:var(--mono);font-size:11.5px;line-height:1.65;background:#fbf8f2;border:1px solid var(--line2);border-radius:10px;padding:9px 0;overflow-x:auto;white-space:pre;color:#3d352d}
+.diff .ln{display:block;padding:0 12px;min-width:max-content}
+.diff .add{background:#e9f3ec;color:#265a3f}
+.diff .del{background:#faeae6;color:#8c3a33}
+.diff .hunk{background:#f3eee5;color:#7b6a59}
+.diff .meta{color:#9b9082}
+.docview{font-size:13px;line-height:1.7;color:#352f29}
+.docview h4{font-size:14px;margin:0 0 6px}
+.docview .h2{font-size:12px;font-weight:600;color:var(--accent2);margin:12px 0 4px}
+.docview .dli{position:relative;padding-left:13px;margin:3px 0}
+.docview .dli::before{content:"";position:absolute;left:2px;top:9px;width:4px;height:4px;border-radius:50%;background:var(--accent)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,8px);background:#2b2521;color:#fbf5ec;font-size:12px;padding:7px 13px;border-radius:10px;z-index:80;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:calc(100vw - 32px);text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+.host-tag{font-size:10px;font-weight:600;color:var(--accent2);background:var(--accent-soft);border:1px solid var(--accent-line);border-radius:5px;padding:0 5px;line-height:16px;margin-left:5px;vertical-align:1px}
+.todo-sec{margin-top:14px;padding-top:11px;border-top:1px solid var(--line2)}
+.todo-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
+.todo-head .th-l{font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--muted)}
+.todo-head .th-r{font-size:10px;color:#a2978a}
+.trow{display:flex;align-items:flex-start;gap:7px;padding:4px 0;font-size:12px;line-height:1.5;color:var(--ink)}
+.trow .tmark{width:15px;height:15px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:1px;border:1.5px solid var(--line);color:transparent}
+.trow.done .tmark{background:var(--ok-soft);border-color:#a9c9b6;color:var(--ok)}
+.trow.in_progress .tmark{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+.trow.blocked .tmark{background:#f8e6e2;border-color:#e0b5ae;color:var(--bad)}
+.trow .tt{min-width:0;flex:1}
+.trow.done .tt{color:#5d554c}
+.trow .tstate{font-size:10px;color:var(--muted);white-space:nowrap;flex:none;margin-top:2px}
+.trow.in_progress .tstate{color:var(--accent2)}
+.trow.blocked .tstate{color:var(--bad)}
+.todo-note{font-size:10.5px;color:#a2978a;line-height:1.5;margin-top:6px}
+.modewrap{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.modechip{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;border-radius:5px;padding:1px 6px;line-height:17px;white-space:nowrap}
+.modechip.approval{background:var(--accent-soft);color:var(--accent2);border:1px solid var(--accent-line)}
+.modechip.full{background:var(--ok-soft);color:#2f6147;border:1px solid #cfe2d6}
+.modechip.basic{background:#f0eae0;color:var(--ink2);border:1px solid var(--line)}
+.modedesc{font-size:10.5px;color:var(--muted);line-height:1.45}
+.stream::-webkit-scrollbar,.pbody::-webkit-scrollbar,.side::-webkit-scrollbar{width:7px;height:7px}
+.stream::-webkit-scrollbar-thumb,.pbody::-webkit-scrollbar-thumb,.side::-webkit-scrollbar-thumb{background:#d9d0c2;border-radius:99px}
+
+@media (max-width:1120px){
+  .shell{grid-template-columns:206px minmax(0,1fr) 304px}
+  .stream{padding-left:16px;padding-right:16px}
+  .msg.agent .mwrap{max-width:84%}
+  .composer{padding-left:16px;padding-right:16px}
+}
+@media (max-width:900px){
+  body{padding:10px}
+  .shell{display:block;height:auto;min-height:0;border-radius:16px;overflow:visible}
+  .side{flex-direction:row;align-items:center;border-right:0;border-bottom:1px solid var(--line);padding:8px 10px;gap:8px;overflow-x:auto}
+  .side-top{padding:0;flex:none}
+  .brand .btext{display:none}
+  .side-sec{display:flex;align-items:center;gap:6px;flex:none}
+  .sec-head{display:none}
+  .run-list,.grouplist{flex-direction:row;gap:5px}
+  .run-item,.group-item{padding:4px 9px 4px 5px;gap:6px;white-space:nowrap;flex:none;border:1px solid var(--line);border-radius:11px;background:#fffdf9}
+  .run-item .avatar,.group-avatar{width:26px;height:26px;border-radius:8px;font-size:11px}
+  .group-avatar{padding:3px;gap:1px}
+  .run-info,.g-info{flex-direction:row;align-items:center;gap:5px}
+  .run-state,.g-prev,.g-time{display:none}
+  .side-foot{margin:0;padding:0;flex:none}
+  .side-foot .foot-name,.side-foot .foot-note{display:none}
+  .chat{min-height:0}
+  .chat-head{padding:0 8px 0 14px}
+  .notice-bar{padding-left:14px;padding-right:14px}
+  .notice-more{padding-left:46px}
+  .stream{overflow:visible;padding:12px 12px 6px}
+  .msg.agent .mwrap{max-width:84%}
+  .composer{position:static;padding:8px 12px 14px;background:transparent;backdrop-filter:none}
+  .panel{border-left:0;border-top:1px solid var(--line)}
+  .pbody{overflow:visible}
+}
+@media (max-width:520px){
+  .msg.me .mwrap{max-width:84%}
+  .msg.agent .mwrap{max-width:82%}
+  .msg .avatar{width:28px;height:28px}
+  .chat-head h1{font-size:14px}
+  .notice-text{font-size:11.5px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
+}
+</style>
+</head>
+<body>
+<div class="shell" aria-label="coco_agent 群聊界面原型">
+
+  <aside class="side" aria-label="运行中与群聊">
+    <div class="side-top">
+      <span class="brand">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="2" width="24" height="24" rx="8" fill="#b85c38"/><circle cx="11" cy="12" r="4.2" fill="#fbf6ee"/><circle cx="17.4" cy="16.4" r="4.2" fill="#fbf6ee" fill-opacity=".78" stroke="#b85c38" stroke-width="1.4"/></svg>
+        <span class="btext">coco_agent</span>
+      </span>
+      <button class="iconbtn" id="newGroupBtn" type="button" aria-label="新建群" title="新建群"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <section class="side-sec">
+      <div class="sec-head"><span>运行中</span><span class="sec-count" id="runCount">1</span></div>
+      <div class="run-list" id="runList"></div>
+    </section>
+    <section class="side-sec">
+      <div class="sec-head"><span>群聊</span></div>
+      <div class="grouplist">
+        <button class="group-item active" id="groupItem" type="button">
+          <span class="group-avatar" aria-hidden="true"><i style="background:#8f4425"></i><i style="background:#2f6f63"></i><i style="background:#4c6390"></i><i style="background:#8a4f5d"></i></span>
+          <span class="g-info"><span class="g-name">登录态 401 修复</span><span class="g-prev">coco：@林评 验一下小码的改动…</span></span>
+          <span class="g-time">14:32</span>
+        </button>
+      </div>
+    </section>
+    <div class="side-foot">
+      <span class="avatar me" aria-hidden="true">你</span>
+      <span class="foot-name">你 · 群主</span>
+      <span class="foot-note">原型 · 演示数据</span>
+    </div>
+  </aside>
+
+  <main class="chat" aria-label="群聊">
+    <header class="chat-head">
+      <div class="ch-left"><h1>登录态 401 修复</h1><span class="ch-count">5 人</span></div>
+      <button class="iconbtn" id="infoToggle" type="button" aria-label="群信息" title="群信息"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.3" fill="currentColor" stroke="none"/></svg></button>
+    </header>
+    <div class="notice">
+      <button class="notice-bar" id="noticeBar" type="button" aria-expanded="false" aria-controls="noticeMore">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+        <span class="notice-tag">群公告</span>
+        <span class="notice-text">修复登录态在 token 过期后偶发 401，并补齐回归测试</span>
+        <svg class="nchev" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+      <div class="notice-more" id="noticeMore" hidden>
+        <b>验收标准</b>
+        <ul>
+          <li>并发 401 只触发一次刷新请求</li>
+          <li>过期后原请求自动恢复；刷新失败时清理本地登录态</li>
+          <li>测试覆盖并发刷新、失败清理、重放上限</li>
+        </ul>
+        <div class="nm">由你发起 · 14:02 · 分支 fix/token-refresh → main</div>
+      </div>
+    </div>
+    <div class="stream" id="stream" aria-live="polite"></div>
+    <footer class="composer">
+      <div class="inputwrap">
+        <textarea id="msgInput" rows="1" placeholder="发消息，@ 成员…" aria-label="输入消息"></textarea>
+        <button class="sendbtn" id="sendBtn" type="button" aria-label="发送"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 3.5 3.8 10.2l6.3 2.7 2.7 6.3z"/><path d="M20.5 3.5 10.1 12.9"/></svg></button>
+      </div>
+    </footer>
+  </main>
+
+  <aside class="panel" aria-label="运行详情与群信息">
+    <div class="ptabs" role="tablist">
+      <button class="ptab active" type="button" role="tab" data-ptab="run" aria-selected="true">运行详情</button>
+      <button class="ptab" type="button" role="tab" data-ptab="info" aria-selected="false">群信息</button>
+    </div>
+    <div class="pbody" id="panelBody"></div>
+  </aside>
+
+</div>
+
+<div class="backdrop" id="backdrop" hidden></div>
+<aside class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheethead">
+    <div><div class="sheet-eyebrow">身份设定</div><h3 id="sheetTitle">编辑成员</h3><p class="path" id="sheetPath">.coco/agents/reviewer.yaml</p></div>
+    <button class="iconbtn" id="sheetClose" type="button" aria-label="关闭"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="sheetbody">
+    <textarea id="yamlEditor" spellcheck="false" aria-label="YAML 身份设定"></textarea>
+    <p class="tiny">保存后从下一条消息起生效，只影响该成员。</p>
+  </div>
+  <div class="sheetfoot">
+    <button class="btn ghost" id="sheetCancel" type="button">取消</button>
+    <button class="btn primary" id="sheetSave" type="button">保存设定</button>
+  </div>
+</aside>
+
+<div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modalcard">
+    <div class="modalhead">
+      <div><div class="sheet-eyebrow" id="modalKicker">预览</div><h3 id="modalTitle">文件</h3></div>
+      <button class="iconbtn" id="modalClose" type="button" aria-label="关闭"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="modalbody" id="modalBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+(function(){
+'use strict';
+
+var stream = document.getElementById('stream');
+var runList = document.getElementById('runList');
+var runCount = document.getElementById('runCount');
+var groupItem = document.getElementById('groupItem');
+var newGroupBtn = document.getElementById('newGroupBtn');
+var infoToggle = document.getElementById('infoToggle');
+var noticeBar = document.getElementById('noticeBar');
+var noticeMore = document.getElementById('noticeMore');
+var msgInput = document.getElementById('msgInput');
+var sendBtn = document.getElementById('sendBtn');
+var panelBody = document.getElementById('panelBody');
+var ptabs = document.querySelector('.ptabs');
+var backdrop = document.getElementById('backdrop');
+var sheet = document.getElementById('sheet');
+var sheetTitle = document.getElementById('sheetTitle');
+var sheetPath = document.getElementById('sheetPath');
+var yamlEditor = document.getElementById('yamlEditor');
+var sheetClose = document.getElementById('sheetClose');
+var sheetCancel = document.getElementById('sheetCancel');
+var sheetSave = document.getElementById('sheetSave');
+var modal = document.getElementById('modal');
+var modalTitle = document.getElementById('modalTitle');
+var modalKicker = document.getElementById('modalKicker');
+var modalBody = document.getElementById('modalBody');
+var modalClose = document.getElementById('modalClose');
+var toastEl = document.getElementById('toast');
+
+var ICONS = {
+  check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+  circle: '<circle cx="12" cy="12" r="8"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  code: '<path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13.5 6-3 12"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  chevronL: '<path d="m15 6-6 6 6 6"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  edit: '<path d="M4 20h4L18.2 9.8l-4-4L4 16z"/><path d="m12.8 7.2 4 4"/>'
+};
+function ico(name, size){
+  var s = size || 14;
+  return '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+}
+function esc(s){
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function mention(name){
+  return '<span class="mention">@' + name + '</span>';
+}
+
+var members = {
+  coco: {
+    name: 'coco', avatar: 'C', role: '群主管 · 调度', color: '#8f4425', model: 'anthropic/claude-sonnet-4-5', file: 'coco.yaml', lead: true,
+    permission: 'basic', reports_to: '你',
+    persona: '冷静、抓重点，像项目经理一样接单、分派、催进度、汇总',
+    tools: ['read', 'write', 'create_agent_card', 'update_agent_card', 'wake_agent', 'ask_user'],
+    instructions: '你是这个群的主管。用户每句话都先到你：自己答，或叫醒合适的 Agent 并把任务与上下文交代清楚。\n你的上下文只有用户的指令和 Agent 的汇报、提问；只使用基础读写和成员管理工具，不亲自干业务活。\nAgent 拿不准会先问你；你决定不了，再把问题上报给用户。'
+  },
+  zhou: {
+    name: '老周', role: '架构师', color: '#2f6f63', model: 'anthropic/claude-opus-4-5', file: 'architect.yaml',
+    permission: 'approval', reports_to: 'coco',
+    persona: '先给证据再下结论，偏好最简方案，讨厌过度设计',
+    tools: ['read', 'grep', 'git_log', 'search_docs'],
+    instructions: '你是架构师。先给证据再下结论，优先最简单可行的方案；\n产出根因、方案取舍与评审意见；不直接修改业务代码。\n拿不准就在群里 @coco 请示，最终汇报发到群里。'
+  },
+  ma: {
+    name: '小码', role: '开发工程师', color: '#4c6390', model: 'anthropic/claude-sonnet-4-5', file: 'coder.yaml',
+    permission: 'full', reports_to: 'coco',
+    persona: '务实、话少，交付前先跑测试；拿不准就在群里问',
+    tools: ['read', 'write', 'edit', 'run_tests', 'git_diff'],
+    instructions: '你是开发工程师。只在分配给你的 worktree 内改动，改完必须跑测试并附上结果；\n拿不准就在群里 @coco 请示；最终汇报发到群里。'
+  },
+  lin: {
+    name: '林评', role: 'QA · 代码评审', color: '#8a4f5d', model: 'anthropic/claude-sonnet-4-5', file: 'reviewer.yaml',
+    permission: 'full', reports_to: 'coco',
+    persona: '严谨、直接，先看证据再下结论，不接受“应该没问题”',
+    tools: ['read', 'grep', 'git_diff', 'run_tests'],
+    instructions: '你只依据 diff 与测试输出下结论。每次评审必须给出 PASS / CHANGES_REQUIRED、\n具体修改点和缺失的测试；禁止在没有测试证据时放行。只评论，不直接改业务代码。\n拿不准就在群里 @coco 请示，最终汇报发到群里。'
+  }
+};
+var memberOrder = ['coco', 'zhou', 'ma', 'lin'];
+
+var todoLists = {
+  coco: [
+    { s: 'done', t: '收到你的 401 修复指令，已分派' },
+    { s: 'done', t: '答复小码关于刷新失败的提问' },
+    { s: 'in_progress', t: '跟进林评评审，汇总后向你汇报' }
+  ],
+  zhou: [
+    { s: 'done', t: '读 refresh.ts、client.ts' },
+    { s: 'done', t: 'grep refresh_token 调用点' },
+    { s: 'done', t: '定位并发刷新根因' },
+    { s: 'done', t: '在群里发最终汇报' }
+  ],
+  ma: [
+    { s: 'done', t: '准备 worktree fix/token-refresh' },
+    { s: 'done', t: '实现 single-flight 刷新与重放上限' },
+    { s: 'done', t: '补 3 条回归测试并跑通（20 passed）' },
+    { s: 'done', t: '在群里发最终汇报' }
+  ],
+  lin: [
+    { s: 'done', t: '接收评审任务（coco 叫醒）' },
+    { s: 'in_progress', t: '看 diff 并跑测试' },
+    { s: 'pending', t: '给出评审结论，发最终汇报' }
+  ]
+};
+
+var runs = {
+  lin: {
+    id: 'lin', agent: 'lin', status: 'running', statusText: '评审中', brief: '评审中 · 跑测试',
+    task: '#3 评审 fix/token-refresh 并验证测试', elapsed: '已用时 00:42',
+    steps: [
+      { s: 'done', t: '接收评审任务（coco 叫醒）', m: '14:33' },
+      { s: 'done', t: '看过 diff', m: '3 个文件 +102 −7 · 14:34' },
+      { s: 'active', t: '运行测试 run_tests', m: 'tests/auth/ · 进行中 00:38' },
+      { s: 'todo', t: '给出评审结论，在群里发最终汇报', m: '待完成' }
+    ],
+    note: '完成后会在群里发最终汇报。'
+  },
+  zhou: {
+    id: 'zhou', agent: 'zhou', status: 'done', statusText: '已完成', brief: '',
+    task: '#1 定位 token 过期后偶发 401 的根因', elapsed: '用时 00:50',
+    steps: [
+      { s: 'done', t: '接收 coco 分派', m: '14:03' },
+      { s: 'done', t: '读 refresh.ts、client.ts', m: '14:04' },
+      { s: 'done', t: 'grep refresh_token 调用点', m: '3 处命中 · 14:05' },
+      { s: 'done', t: '定位根因，发最终汇报', m: '14:06' }
+    ],
+    note: '已在群里发最终汇报 · 14:06'
+  },
+  ma: {
+    id: 'ma', agent: 'ma', status: 'done', statusText: '已完成', brief: '',
+    task: '#2 实现修复并补回归测试', elapsed: '用时 28 分钟',
+    steps: [
+      { s: 'done', t: '准备 worktree fix/token-refresh', m: '14:03' },
+      { s: 'done', t: '写第一版实现，拿不准失败处理', m: '14:11' },
+      { s: 'done', t: '在群里 @coco 请示，收到答复', m: '14:12 – 14:13' },
+      { s: 'done', t: '补测试并运行 run_tests', m: '20 passed · 14:31' },
+      { s: 'done', t: '在群里发最终汇报', m: '14:31' }
+    ],
+    note: '已在群里发最终汇报 · 14:31'
+  }
+};
+
+var messages = [
+  { type: 'time', text: '14:02' },
+  { type: 'me', html: '登录态偶发 401，帮忙定位并修掉，补上回归测试。别直接推 main。' },
+  { type: 'agent', id: 'coco', html: mention('老周') + ' 先看 refresh 链路找根因；' + mention('小码') + ' 在 <code>fix/token-refresh</code> 准备改动；' + mention('林评') + ' 待命等验收。' },
+  { type: 'agent', id: 'zhou', html: '根因：并发 401 各自触发刷新，后到的请求拿着已轮换的 refresh token 被拒。建议 single-flight 刷新 + 最多重放一次。', links: [{ act: 'run', arg: 'zhou', label: '查看运行详情' }] },
+  { type: 'time', text: '14:12' },
+  { type: 'agent', id: 'ma', html: mention('coco') + ' 我拿不准：刷新失败后是直接清掉本地登录态、跳登录页，还是保留 refresh token 再试一次？另外要不要顺手把日志脱敏也做了？' },
+  { type: 'agent', id: 'coco', html: '刷新失败直接清掉，回登录页，别重试 refresh；顺手补一条“失败清理 token”的测试。日志脱敏超出原需求，' + mention('你') + ' 需要你拍板。' },
+  { type: 'me', html: '先别扩范围，日志脱敏不做。' },
+  { type: 'time', text: '14:31' },
+  { type: 'agent', id: 'ma', html: '改完了：single-flight 刷新 + 重放上限 1 次；3 个文件 +102 −7；测试 20 passed。', links: [{ act: 'diff', arg: 'all', label: '查看 diff' }, { act: 'run', arg: 'ma', label: '查看运行详情' }] },
+  { type: 'agent', id: 'coco', html: mention('林评') + ' 验一下小码的改动，重点看并发刷新和失败清理。' }
+];
+
+var DIFFS = {
+  refresh: [
+    'diff --git a/src/auth/refresh.ts b/src/auth/refresh.ts',
+    '--- a/src/auth/refresh.ts',
+    '+++ b/src/auth/refresh.ts',
+    '@@ -1,12 +1,41 @@',
+    ' import { http } from "../http/client";',
+    ' import { tokenStore } from "./tokenStore";',
+    ' ',
+    '-export async function refreshToken(): Promise<string> {',
+    '-  const res = await http.post("/auth/refresh", {',
+    '-    refreshToken: tokenStore.getRefreshToken(),',
+    '-  });',
+    '-  tokenStore.setTokens(res.data);',
+    '-  return res.data.accessToken;',
+    '-}',
+    '+let inFlight: Promise<string> | null = null;',
+    '+',
+    '+// Single-flight：并发 401 共用同一个刷新请求',
+    '+export function refreshToken(): Promise<string> {',
+    '+  if (!inFlight) {',
+    '+    inFlight = doRefresh().finally(() => {',
+    '+      inFlight = null;',
+    '+    });',
+    '+  }',
+    '+  return inFlight;',
+    '+}',
+    '+',
+    '+async function doRefresh(): Promise<string> {',
+    '+  try {',
+    '+    const res = await http.post("/auth/refresh", {',
+    '+      refreshToken: tokenStore.getRefreshToken(),',
+    '+    });',
+    '+    tokenStore.setTokens(res.data);',
+    '+    return res.data.accessToken;',
+    '+  } catch (err) {',
+    '+    // 刷新失败：清理本地登录态，交给登录页处理',
+    '+    tokenStore.clear();',
+    '+    throw err;',
+    '+  }',
+    '+}'
+  ].join('\n'),
+  client: [
+    'diff --git a/src/http/client.ts b/src/http/client.ts',
+    '--- a/src/http/client.ts',
+    '+++ b/src/http/client.ts',
+    '@@ -16,11 +16,23 @@ async function request(config: RequestConfig) {',
+    '   let res = await send(config);',
+    ' ',
+    '   if (res.status === 401 && !config._retried) {',
+    '-    await refreshToken();',
+    '-    return send(config);',
+    '+    const token = await refreshToken();',
+    '+    // 最多重放一次，避免 401 → 刷新 循环',
+    '+    return send({',
+    '+      ...config,',
+    '+      _retried: true,',
+    '+      headers: {',
+    '+        ...config.headers,',
+    '+        Authorization: "Bearer " + token,',
+    '+      },',
+    '+    });',
+    '   }',
+    ' ',
+    '   return res;',
+    ' }'
+  ].join('\n'),
+  tests: [
+    'diff --git a/tests/auth/refresh.test.ts b/tests/auth/refresh.test.ts',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/tests/auth/refresh.test.ts',
+    '@@ -0,0 +1,34 @@',
+    '+import { describe, expect, it, vi } from "vitest";',
+    '+import { http } from "../../src/http/client";',
+    '+import { refreshToken } from "../../src/auth/refresh";',
+    '+import { tokenStore } from "../../src/auth/tokenStore";',
+    '+',
+    '+describe("refreshToken", () => {',
+    '+  it("三个并发 401 只触发一次刷新请求", async () => {',
+    '+    const spy = vi.spyOn(http, "post");',
+    '+    const results = await Promise.all([refreshToken(), refreshToken(), refreshToken()]);',
+    '+    expect(spy).toHaveBeenCalledTimes(1);',
+    '+    expect(new Set(results).size).toBe(1);',
+    '+  });',
+    '+',
+    '+  it("刷新失败后清理本地 token", async () => {',
+    '+    vi.spyOn(http, "post").mockRejectedValue(new Error("refresh expired"));',
+    '+    await expect(refreshToken()).rejects.toThrow("refresh expired");',
+    '+    expect(tokenStore.getAccessToken()).toBeNull();',
+    '+  });',
+    '+',
+    '+  it("401 重放最多一次，不会死循环", async () => {',
+    '+    const spy = vi.spyOn(http, "post").mockResolvedValue({ status: 401 });',
+    '+    const res = await request({ url: "/me", method: "GET", headers: {} });',
+    '+    expect(res.status).toBe(401);',
+    '+    expect(spy.mock.calls.length).toBeLessThanOrEqual(1);',
+    '+  });',
+    '+});'
+  ].join('\n')
+};
+
+var DOC_PLAN = '<h4>目标拆解 · 登录态 401 修复</h4>' +
+  '<div class="h2">验收标准</div>' +
+  '<div class="dli">并发 401 只触发一次 refresh 请求</div>' +
+  '<div class="dli">token 过期后原请求自动重放并成功</div>' +
+  '<div class="dli">刷新失败时清理本地 token，回到登录态</div>' +
+  '<div class="dli">测试覆盖：并发刷新 / 刷新失败 / 重放上限</div>' +
+  '<div class="h2">分工</div>' +
+  '<div class="dli">老周：定位根因、方案取舍</div>' +
+  '<div class="dli">小码：实现 + 测试（worktree：fix/token-refresh）</div>' +
+  '<div class="dli">林评：评审 diff、验证测试</div>';
+
+function avatarHtml(m, cls){
+  return '<span class="avatar ' + (cls || '') + '" style="--c:' + m.color + '" aria-hidden="true">' + esc(m.avatar || m.name.slice(-1)) + '</span>';
+}
+
+function buildStream(){
+  return messages.map(function(msg){
+    if (msg.type === 'time') return '<div class="tsep"><span>' + esc(msg.text) + '</span></div>';
+    if (msg.type === 'me') {
+      return '<div class="msg me"><div class="mwrap"><div class="bubble">' + msg.html + '</div></div><span class="avatar me" aria-hidden="true">你</span></div>';
+    }
+    var m = members[msg.id];
+    var links = '';
+    if (msg.links && msg.links.length) {
+      links = '<div class="bubble-links">' + msg.links.map(function(l){
+        return '<button class="tlink" type="button" data-act="' + l.act + '" data-arg="' + l.arg + '">' + esc(l.label) + ico('chevron', 11) + '</button>';
+      }).join('') + '</div>';
+    }
+    return '<div class="msg agent">' + avatarHtml(m) + '<div class="mwrap"><div class="mname">' + esc(m.name) + (m.lead ? '<span class="host-tag">主管</span>' : '') + '</div><div class="bubble">' + msg.html + links + '</div></div></div>';
+  }).join('');
+}
+
+var state = { ptab: 'run', runId: 'lin', memberView: null };
+
+function renderRunList(){
+  var running = [];
+  Object.keys(runs).forEach(function(k){ if (runs[k].status === 'running') running.push(runs[k]); });
+  runCount.textContent = String(running.length);
+  if (!running.length) { runList.innerHTML = '<div class="run-empty">空闲</div>'; return; }
+  runList.innerHTML = running.map(function(r){
+    var m = members[r.agent];
+    var active = state.ptab === 'run' && state.runId === r.id;
+    return '<button class="run-item' + (active ? ' active' : '') + '" type="button" data-run="' + r.id + '">' + avatarHtml(m) +
+      '<span class="run-info"><span class="run-name">' + esc(m.name) + '<span class="spin"></span></span><span class="run-state">' + esc(r.brief) + '</span></span></button>';
+  }).join('');
+}
+
+function renderTabs(){
+  var btns = ptabs.querySelectorAll('.ptab');
+  for (var i = 0; i < btns.length; i++) {
+    var on = btns[i].getAttribute('data-ptab') === state.ptab;
+    btns[i].classList.toggle('active', on);
+    btns[i].setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+}
+
+function runDetailHtml(run){
+  var m = members[run.agent];
+  var stepsHtml = run.steps.map(function(st){
+    var icon = st.s === 'done' ? ico('check', 11) : (st.s === 'active' ? '<span class="spin"></span>' : '');
+    return '<li class="rstep ' + st.s + '"><span class="sdot">' + icon + '</span><div class="stext"><div class="stitle">' + esc(st.t) + '</div><div class="smeta">' + esc(st.m) + '</div></div></li>';
+  }).join('');
+  var statusHtml = run.status === 'running'
+    ? '<span class="status running"><span class="spin"></span>' + esc(run.statusText) + '</span>'
+    : '<span class="status done">' + ico('check', 11) + esc(run.statusText) + '</span>';
+  return '<div class="run-detail">' +
+    '<div class="run-head">' + avatarHtml(m) + '<div class="run-id"><div class="run-nameline"><h3>' + esc(m.name) + '</h3>' + statusHtml + '</div><div class="run-role">' + esc(m.role) + '</div></div></div>' +
+    '<div class="run-task"><b>当前任务</b> · ' + esc(run.task) + '</div>' +
+    '<div class="run-elapsed">' + esc(run.elapsed) + '</div>' +
+    '<ul class="steps">' + stepsHtml + '</ul>' +
+    '<div class="run-note">' + esc(run.note) + '</div>' +
+  '</div>';
+}
+
+function infoHtml(){
+  var memRows = '<div class="mrow"><span class="avatar me" aria-hidden="true">你</span><span class="mname2">你</span><span class="mrole2">负责人</span><span class="mtail">群主</span></div>';
+  memberOrder.forEach(function(id){
+    var m = members[id];
+    var working = (id === 'lin');
+    var tail = working ? '<span class="sd"></span>评审中' : (m.lead ? '<span class="sd"></span>主管' : '<span class="sd"></span>待命');
+    memRows += '<button class="mrow" type="button" data-member="' + id + '">' + avatarHtml(m) +
+      '<span class="mname2">' + esc(m.name) + '</span><span class="mrole2">' + esc(m.role) + '</span>' +
+      '<span class="mtail' + ((working || m.lead) ? ' working' : '') + '">' + tail + '</span></button>';
+  });
+  var todos = [
+    { s: 'done', t: '定位 401 根因', by: '老周' },
+    { s: 'done', t: '实现修复并补回归测试', by: '小码' },
+    { s: 'active', t: '评审 diff 并验证测试', by: '林评' },
+    { s: 'todo', t: '合并 fix/token-refresh 到 main', by: '待评审通过' }
+  ].map(function(t){
+    var ic = t.s === 'done' ? ico('check', 13) : (t.s === 'active' ? ico('clock', 13) : ico('circle', 13));
+    var cls = t.s === 'active' ? 'active' : (t.s === 'todo' ? 'todo-i' : 'done');
+    return '<div class="todo ' + cls + '">' + ic + '<span>' + esc(t.t) + '</span><span class="tby">' + esc(t.by) + '</span></div>';
+  }).join('');
+  return '<div class="info">' +
+    '<section class="isec"><div class="ih"><span>群公告</span></div><div class="goal-txt">修复登录态在 token 过期后偶发 401，并补齐回归测试。</div>' +
+      '<ul class="crit"><li>并发 401 只触发一次刷新请求</li><li>过期后原请求自动恢复；刷新失败清理登录态</li><li>测试覆盖并发刷新、失败清理、重放上限</li></ul></section>' +
+    '<section class="isec"><div class="ih"><span>群成员</span><span>5</span></div><div class="mlist">' + memRows + '</div>' +
+      '<p class="todo-note" style="margin:6px 6px 0">coco 可按需创建或修改成员设定卡；点成员看资料与个人待办。</p></section>' +
+    '<section class="isec"><div class="ih"><span>群待办</span><span>4</span></div>' + todos + '</section>' +
+    '<section class="isec"><div class="ih"><span>群文件</span><span>3</span></div>' +
+      '<button class="frow" type="button" data-file="diff"><span class="fic">' + ico('code', 13) + '</span><span class="fmain"><span class="fname">fix/token-refresh.diff</span><span class="fdesc">小码 · 代码改动</span></span><span class="fstat"><b class="plus">+102</b><b class="minus">−7</b></span></button>' +
+      '<button class="frow" type="button" data-file="plan"><span class="fic">' + ico('file', 13) + '</span><span class="fmain"><span class="fname">plan.md</span><span class="fdesc">coco · 目标与验收标准</span></span></button>' +
+      '<div class="frow" aria-disabled="true"><span class="fic">' + ico('file', 13) + '</span><span class="fmain"><span class="fname">review-林评.md</span><span class="fdesc">评审中，完成后生成</span></span></div>' +
+    '</section>' +
+  '</div>';
+}
+
+var PERM_MODES = {
+  approval: { label: '审批模式', cls: 'approval', desc: '只读直接放行；改文件、跑命令、联网等先弹审批给你' },
+  full: { label: '完全权限', cls: 'full', desc: '设定卡里的工具直接使用，不再逐次询问' },
+  basic: { label: '基础权限', cls: 'basic', desc: '只有基础读写 + 成员管理，不干业务活' }
+};
+
+function todoHtml(id){
+  var list = todoLists[id] || [];
+  var labels = { done: '完成', in_progress: '进行中', pending: '待办', blocked: '阻塞' };
+  var rows = '';
+  if (!list.length) {
+    rows = '<div class="todo-note" style="margin-top:0">暂无待办</div>';
+  } else {
+    rows = list.map(function(t){
+      var mark = t.s === 'done' ? ico('check', 10) : (t.s === 'in_progress' ? ico('clock', 10) : (t.s === 'blocked' ? ico('x', 10) : ''));
+      return '<div class="trow ' + t.s + '"><span class="tmark">' + mark + '</span><span class="tt">' + esc(t.t) + '</span><span class="tstate">' + (labels[t.s] || t.s) + '</span></div>';
+    }).join('');
+  }
+  return '<div class="todo-sec"><div class="todo-head"><span class="th-l">个人待办 todo_list</span><span class="th-r">仅本人与直接上级可见</span></div>' + rows +
+    '<div class="todo-note">更新走 todo_write，不会叫醒任何人；你作为群主在前端全可见。</div></div>';
+}
+
+function profileHtml(id){
+  var m = members[id];
+  var mode = PERM_MODES[m.permission] || PERM_MODES.approval;
+  var tools = m.tools.map(function(t){ return '<span class="tagchip">' + esc(t) + '</span>'; }).join('');
+  return '<button class="backlink" type="button" data-back="info">' + ico('chevronL', 12) + ' 群信息</button>' +
+    '<div class="prof-head">' + avatarHtml(m) + '<div><h3>' + esc(m.name) + (m.lead ? '<span class="host-tag">主管</span>' : '') + ' <span class="ptag">' + esc(m.role) + '</span></h3><p class="pquote">“' + esc(m.persona) + '”</p></div></div>' +
+    '<dl class="kv">' +
+      '<dt>模型</dt><dd class="mono" style="font-size:11px">' + esc(m.model) + '</dd>' +
+      '<dt>权限</dt><dd><div class="modewrap"><span class="modechip ' + mode.cls + '">' + mode.label + '</span><span class="modedesc">' + mode.desc + '</span></div></dd>' +
+      '<dt>工具</dt><dd><span class="chips">' + tools + '</span></dd>' +
+      '<dt>上级</dt><dd>' + esc(m.reports_to) + '</dd>' +
+      '<dt>' + (m.lead ? '请示' : '问谁') + '</dt><dd>' + (m.lead ? '决定不了就上报给你' : '拿不准先在群里 @coco；coco 决定不了再上报你') + '</dd>' +
+    '</dl>' +
+    todoHtml(id) +
+    '<div class="prof-actions"><button class="btn primary" type="button" id="editYamlBtn">' + ico('edit', 13) + '编辑设定</button><span class="tiny mono">.coco/agents/' + esc(m.file) + '</span></div>';
+}
+
+function renderPanel(){
+  if (state.ptab === 'run') {
+    var run = runs[state.runId] || runs.lin;
+    panelBody.innerHTML = runDetailHtml(run);
+  } else if (state.memberView && members[state.memberView]) {
+    panelBody.innerHTML = profileHtml(state.memberView);
+  } else {
+    panelBody.innerHTML = infoHtml();
+  }
+  renderTabs();
+  renderRunList();
+  panelBody.scrollTop = 0;
+}
+
+function focusPanelOnMobile(){
+  if (window.innerWidth <= 900) {
+    var p = document.querySelector('.panel');
+    if (p && p.scrollIntoView) {
+      try { p.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (err) { p.scrollIntoView(); }
+    }
+  }
+}
+function openRun(id){
+  if (!runs[id]) return;
+  state.ptab = 'run';
+  state.runId = id;
+  state.memberView = null;
+  renderPanel();
+  focusPanelOnMobile();
+}
+function openInfo(){
+  state.ptab = 'info';
+  state.memberView = null;
+  renderPanel();
+  focusPanelOnMobile();
+}
+
+function buildYaml(m){
+  return ['# .coco/agents/' + m.file,
+    'name: ' + m.name,
+    'role: ' + m.role,
+    'model: ' + m.model,
+    'permission_mode: ' + m.permission,
+    'tools: [' + m.tools.join(', ') + ']',
+    'reports_to: ' + (m.reports_to === '你' ? 'owner' : 'coco'),
+    'persona: ' + m.persona,
+    'instructions: |',
+    m.instructions.split('\n').map(function(l){ return '  ' + l; }).join('\n')
+  ].join('\n') + '\n';
+}
+function parseYaml(text){
+  var out = {};
+  text.split('\n').forEach(function(line){
+    if (!line || line.charAt(0) === ' ' || line.charAt(0) === '\t' || line.charAt(0) === '#') return;
+    var idx = line.indexOf(':');
+    if (idx <= 0) return;
+    var key = line.slice(0, idx).trim();
+    var val = line.slice(idx + 1).trim();
+    if ((key === 'name' || key === 'role' || key === 'persona' || key === 'model' || key === 'permission_mode') && val) out[key] = val;
+  });
+  return out;
+}
+var editingId = null;
+function openSheet(id){
+  var m = members[id];
+  if (!m) return;
+  editingId = id;
+  sheetTitle.textContent = '编辑身份设定 · ' + m.name;
+  sheetPath.textContent = '.coco/agents/' + m.file;
+  yamlEditor.value = m.yaml || buildYaml(m);
+  backdrop.hidden = false;
+  sheet.hidden = false;
+  document.body.style.overflow = 'hidden';
+  setTimeout(function(){ try { yamlEditor.focus(); } catch (err) {} }, 40);
+}
+function closeSheet(){
+  backdrop.hidden = true;
+  sheet.hidden = true;
+  editingId = null;
+  if (modal.hidden) document.body.style.overflow = '';
+}
+function saveSheet(){
+  var m = members[editingId];
+  if (!m) { closeSheet(); return; }
+  var p = parseYaml(yamlEditor.value);
+  if (p.name) m.name = p.name;
+  if (p.role) m.role = p.role;
+  if (p.persona) m.persona = p.persona;
+  if (p.model) m.model = p.model;
+  if (p.permission_mode && PERM_MODES[p.permission_mode]) m.permission = p.permission_mode;
+  m.yaml = yamlEditor.value;
+  closeSheet();
+  renderPanel();
+  toast('已保存 ' + m.name + ' 的设定（原型演示，不会写文件）');
+}
+
+function renderDiff(text){
+  return text.split('\n').map(function(line){
+    var cls = 'ln';
+    if (line.indexOf('+++') === 0 || line.indexOf('---') === 0 || line.indexOf('diff --git') === 0 || line.indexOf('new file mode') === 0) cls += ' meta';
+    else if (line.indexOf('@@') === 0) cls += ' hunk';
+    else if (line.charAt(0) === '+') cls += ' add';
+    else if (line.charAt(0) === '-') cls += ' del';
+    return '<span class="' + cls + '">' + esc(line === '' ? ' ' : line) + '</span>';
+  }).join('');
+}
+function openModal(kicker, title, bodyHtml){
+  modalKicker.textContent = kicker;
+  modalTitle.textContent = title;
+  modalBody.innerHTML = bodyHtml;
+  modal.hidden = false;
+  document.body.style.overflow = 'hidden';
+  modalClose.focus();
+}
+function closeModal(){
+  modal.hidden = true;
+  if (sheet.hidden) document.body.style.overflow = '';
+}
+function openDiff(){
+  openModal('群文件 · 小码 的改动', 'fix/token-refresh.diff', '<pre class="diff">' + renderDiff(DIFFS.refresh + '\n' + DIFFS.client + '\n' + DIFFS.tests) + '</pre>');
+}
+function openFile(key){
+  if (key === 'diff') { openDiff(); return; }
+  if (key === 'plan') { openModal('群文件 · coco', 'plan.md', '<div class="docview">' + DOC_PLAN + '</div>'); }
+}
+
+var toastTimer = null;
+function toast(msg){
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ toastEl.classList.remove('show'); }, 2400);
+}
+
+function two(n){ return n < 10 ? '0' + n : '' + n; }
+function fmtTime(){
+  var d = new Date();
+  return two(d.getHours()) + ':' + two(d.getMinutes());
+}
+function autoGrow(){
+  msgInput.style.height = 'auto';
+  msgInput.style.height = Math.min(msgInput.scrollHeight, 110) + 'px';
+}
+function updateScrollFade(){
+  if (stream.scrollTop > 6) stream.classList.add('is-scrolled');
+  else stream.classList.remove('is-scrolled');
+}
+function scrollBottom(){
+  stream.scrollTop = stream.scrollHeight;
+  updateScrollFade();
+}
+var replyTimer = null;
+function sendMessage(){
+  var raw = msgInput.value.replace(/^\s+|\s+$/g, '');
+  if (!raw) { msgInput.focus(); return; }
+  var htmlText = raw.split('\n').map(function(l){ return esc(l); }).join('<br>');
+  htmlText = htmlText.split('@全员').join('<span class="mention">@全员</span>');
+  memberOrder.forEach(function(id){
+    var nm = esc(members[id].name);
+    htmlText = htmlText.split('@' + nm).join('<span class="mention">@' + nm + '</span>');
+  });
+  stream.insertAdjacentHTML('beforeend', '<div class="msg me"><div class="mwrap"><div class="bubble">' + htmlText + '</div></div><span class="avatar me" aria-hidden="true">你</span></div>');
+  msgInput.value = '';
+  autoGrow();
+  scrollBottom();
+  if (replyTimer) clearTimeout(replyTimer);
+  replyTimer = setTimeout(function(){
+    var m = members.coco;
+    stream.insertAdjacentHTML('beforeend', '<div class="msg agent">' + avatarHtml(m) + '<div class="mwrap"><div class="mname">' + esc(m.name) + '<span class="host-tag">主管</span></div><div class="bubble">收到，我看一下，稍后安排。</div></div></div>');
+    scrollBottom();
+  }, 950);
+}
+
+function closestEl(target, selector){
+  if (!target || !target.closest) return null;
+  return target.closest(selector);
+}
+
+ptabs.addEventListener('click', function(e){
+  var b = closestEl(e.target, '.ptab');
+  if (!b) return;
+  state.ptab = b.getAttribute('data-ptab');
+  state.memberView = null;
+  renderPanel();
+});
+runList.addEventListener('click', function(e){
+  var b = closestEl(e.target, '[data-run]');
+  if (!b) return;
+  openRun(b.getAttribute('data-run'));
+});
+groupItem.addEventListener('click', openInfo);
+newGroupBtn.addEventListener('click', function(){ toast('新建群：原型演示暂未开放'); });
+infoToggle.addEventListener('click', openInfo);
+noticeBar.addEventListener('click', function(){
+  var open = noticeMore.hidden;
+  noticeMore.hidden = !open;
+  noticeBar.setAttribute('aria-expanded', open ? 'true' : 'false');
+});
+stream.addEventListener('click', function(e){
+  var b = closestEl(e.target, '[data-act]');
+  if (!b) return;
+  var act = b.getAttribute('data-act');
+  var arg = b.getAttribute('data-arg');
+  if (act === 'run') openRun(arg);
+  else if (act === 'diff') openDiff();
+});
+panelBody.addEventListener('click', function(e){
+  var mem = closestEl(e.target, '[data-member]');
+  if (mem) { state.memberView = mem.getAttribute('data-member'); state.ptab = 'info'; renderPanel(); focusPanelOnMobile(); return; }
+  var back = closestEl(e.target, '[data-back]');
+  if (back) { state.memberView = null; renderPanel(); return; }
+  var edit = closestEl(e.target, '#editYamlBtn');
+  if (edit) { openSheet(state.memberView); return; }
+  var file = closestEl(e.target, '[data-file]');
+  if (file) { openFile(file.getAttribute('data-file')); return; }
+});
+sendBtn.addEventListener('click', sendMessage);
+msgInput.addEventListener('input', autoGrow);
+msgInput.addEventListener('keydown', function(e){
+  if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    sendMessage();
+  }
+});
+sheetClose.addEventListener('click', closeSheet);
+sheetCancel.addEventListener('click', closeSheet);
+sheetSave.addEventListener('click', saveSheet);
+backdrop.addEventListener('click', closeSheet);
+modalClose.addEventListener('click', closeModal);
+modal.addEventListener('click', function(e){ if (e.target === modal) closeModal(); });
+document.addEventListener('keydown', function(e){
+  if (e.key !== 'Escape') return;
+  if (!modal.hidden) closeModal();
+  else if (!sheet.hidden) closeSheet();
+});
+
+stream.addEventListener('scroll', updateScrollFade);
+stream.innerHTML = buildStream();
+renderPanel();
+requestAnimationFrame(scrollBottom);
+window.addEventListener('load', function(){
+  scrollBottom();
+  setTimeout(scrollBottom, 100);
+});
+})();
+</script>
+</body>
+</html>
