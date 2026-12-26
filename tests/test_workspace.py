@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from coco.core.config import GroupConfig, ModelsConfig, WorkspaceConfig
+from coco.core.config import GroupConfig, WorkspaceConfig
 from coco.workspace import init_workspace, workspace_layout
 
 
@@ -16,14 +16,11 @@ def test_init_workspace_creates_scaffold(tmp_path: Path) -> None:
     for sub in ("roles", "groups", "runs", "memory"):
         assert (layout.coco_dir / sub).is_dir()
     assert (layout.coco_dir / ".gitignore").read_text(encoding="utf-8") == "*\n"
+    # Model providers are global (COCO_HOME), never created inside a workspace.
+    assert not (layout.coco_dir / "models.yaml").exists()
 
     workspace_doc = yaml.safe_load(layout.workspace_file.read_text(encoding="utf-8"))
     assert WorkspaceConfig.model_validate(workspace_doc).name == "demo"
-
-    models_doc = yaml.safe_load(layout.models_file.read_text(encoding="utf-8"))
-    models = ModelsConfig.model_validate(models_doc)
-    assert models.providers == []
-    assert models.default_model is None
 
     group_doc = yaml.safe_load((layout.groups_dir / "default.yaml").read_text(encoding="utf-8"))
     group = GroupConfig.model_validate(group_doc)

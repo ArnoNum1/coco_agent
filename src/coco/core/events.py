@@ -20,9 +20,16 @@ class EventType(StrEnum):
     COCO_MESSAGE = "coco.message"
     APPROVAL_REQUESTED = "approval.requested"
     APPROVAL_RESOLVED = "approval.resolved"
+    ROLE_CARD_REQUESTED = "role_card.requested"
+    ROLE_CARD_RESOLVED = "role_card.resolved"
     INSTANCE_SPAWNED = "instance.spawned"
+    INSTANCE_STATUS = "instance.status"
+    INSTANCE_STEP = "instance.step"
     INSTANCE_FINISHED = "instance.finished"
+    INSTANCE_WORKTREE = "instance.worktree"
+    TODO_UPDATED = "todo.updated"
     TASK_UPDATED = "task.updated"
+    GROUP_STATE_UPDATED = "group.state.updated"
     SYSTEM_NOTICE = "system.notice"
 
 

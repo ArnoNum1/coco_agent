@@ -1,73 +1,151 @@
 # coco_agent
 
-> agent help agent — 群聊式多 Agent 协作工作台
+> 群聊式多 Agent 协作工作台：每个群默认一个主管 **coco**，按**岗位卡**唤起临时实例干活；本地 Web UI 为主，无头 CLI 复用同一内核。
 
-每个群默认有一个主管 **coco**：你在群里说一句，coco 看全局后决定自己回你，还是从**岗位卡**唤起一个或多个 Agent 实例干活；干完回收，最终汇报回到群里。所有消息记进本地事件流水账，模型配置在独立的设置页里完成。
+当前状态：**v0.2.0 可用**。演示模式（`coco start --demo`）与真实引擎（事件驱动 coco、岗位卡并发实例、审批/权限模式、实例 git worktree 隔离、记忆压缩与冻结档案、群待办与群文件工具、全局模型配置与按群 coco 模型覆盖、`coco run/trace`、组织架构导出导入）已落地，后端带着 79 项 pytest 测试（含真实 HTTP 假模型往返、worktree 评审复用、群设置与并发写安全测试），界面经过 1440×900 与 375×812 无头浏览器端到端验证。
 
-当前状态：**M0 骨架已完成**（方案已对齐，应用代码从 M0 起步）。界面原型见 `docs/mockups/project-room.html`（v2，部分设定仍在向最新方案演进，见 `docs/design.md` 末尾说明）。
+## 已经能做什么
 
-## 仓库结构
-
-```text
-coco_agent/
-├─ pyproject.toml            # Python 3.11+ / hatchling / pytest / ruff
-├─ src/coco/
-│  ├─ cli.py                 # coco init / start / run / trace
-│  ├─ workspace.py           # .coco/ 工作空间骨架初始化
-│  ├─ core/
-│  │  ├─ config.py           # RoleCard / GroupConfig / ModelsConfig 等 schema
-│  │  └─ events.py           # 事件模型 + coco 三类触发规则
-│  └─ server/app.py          # 最小 FastAPI 应用（/api/health）
-├─ tests/                    # pytest
-├─ examples/roles/           # 示例岗位卡（开发者 / 评审 / 架构师）
-├─ web/                      # React + Vite + TypeScript 前端源码
-├─ docs/
-│  ├─ design.md              # 当前对齐后的架构与规则摘要
-│  └─ mockups/project-room.html
-└─ .github/workflows/ci.yml  # Python + Web CI
-```
+- **群聊式本地 Web UI**（React 19 + Vite + TypeScript，构建后由 FastAPI 静态托管）：
+  - PC 微信式三栏：左 = 群列表；中 = 群聊（你的消息、coco 分派/回复、实例最终汇报、`@coco` 提问、审批卡、新建/修改岗位卡确认卡）+ 群公告条 + 输入框；右 = 运行详情 / 群信息（公告与群状态简报、coco 模型、岗位卡名册、群待办、群文件）。
+  - 正在工作的实例挂在**群头部**（小标签 + 转圈）；点开看运行步骤、个人 todo_list，可停止实例；点岗位卡看设定卡与历史实例，可直接编辑岗位卡（名称、简介、人设、指令、模型、权限模式、并发上限、领域工具）。
+  - 窄屏自动堆叠为单列（顶部群栏 → 聊天 → 运行详情/群信息）。
+- **事件驱动引擎**：所有事件追加写入 `.coco/runs/<group>/events.jsonl`；**只有三类事件叫醒 coco**：`user.message`、`agent.report`、`agent.question`（同群串行、短时防抖合并、可沉默）。审批结果、`todo` 更新、内部步骤、coco 自己的消息都不会触发。
+- **岗位卡与临时实例**：coco 从岗位卡唤起实例（可并行多个），受岗位卡 `max_concurrent` 与群 `max_running_instances` 双重限制；实例用完回收，岗位卡长期保留。新建或修改岗位卡都由 coco 发起确认卡（修改以现有设定为底），**权限模式、模型、并发上限由你最终确认**。
+- **权限模式**：非 coco 岗位卡为 `approval`（只读放行，`write/edit/run_tests` 等有副作用动作弹审批给群主）或 `full`（工具直接使用）。审批卡只有群主能批/拒，结果直接给实例，不叫醒 coco。群待办与群文件全员可读（`read_group_state / read_tasks / list_artifacts / read_artifact`），更新走 `update_group_todo / update_task`，不唤醒任何人。
+- **记忆与冷冻档案**：coco 的群聊上下文在约 75% `context_window` 时压缩——旧段摘要留在上下文（带消息序号范围），原文仍完整留在账本并可检索（`search_history / read_history`）；压缩块存 `.coco/memory/<group>/coco_memory.json`。新实例出生包 = 岗位卡 + 任务 brief + 群状态简报（+ 查历史提示）；实例运行中满了直接压成工作笔记，不归档。
+- **工具**：coco 有管理工具（`send_message / spawn_instance / stop_instance / propose_role_card / update_group_state / update_group_todo`）与只读工具（`search_history / read_history / read_group_state / read_tasks / list_roles / list_members / list_artifacts / read_artifact`），不碰业务工具；实例有 `ask_coco / post_report / todo_write / update_task` + 同一组只读工具 + 岗位卡授权的领域工具（`read / grep / git_diff / git_log / write / edit / run_tests`）。
+- **实例 worktree 隔离**：工作空间是 git 仓库根目录时，每个实例自动获得独立 worktree（`.coco/worktrees/<群>/<实例>`）和分支（`coco/<岗位>-<实例 id>`），领域工具全部在 worktree 内执行；有改动的 worktree 在实例结束后保留供验收/合并（运行详情显示分支与路径），无改动的自动清理；评审等后续实例可用 `spawn_instance(worktree=原实例 id 或分支名)` 复用同一 worktree。非 git 仓库自动回退到工作空间根目录。
+- **全局模型配置**：设置页管理 OpenAI 兼容服务商（Base URL、API Key、测试连接、模型列表与 `context_window`、默认模型），coco 模型可按群覆盖（群信息里选，岗位卡也可单独覆盖模型）。配置存在 `COCO_HOME`（默认 `~/.coco`）的 `models.yaml` 与 `secrets.yaml`，不随工作空间或组织架构复制，不写进岗位卡；界面与接口只返回掩码（`sk-…xxxx`）。
+- **组织架构复制**：`coco export-org` / `coco import-org` 只带走岗位卡设定与汇报关系（全部岗位向 coco 汇报），不带群、记忆、todo、聊天、运行记录或产物。
+- **CLI**：`init / start / run / trace / export-org / import-org`。
 
 ## 快速开始
 
 前置：Python 3.11+、[uv](https://docs.astral.sh/uv/)、Node.js 20+ / npm。
 
-```bash
-uv sync                              # 安装 Python 依赖（含 dev）
-uv run pytest                        # 跑测试
-uv run ruff check .                  # 代码检查
-uv run coco --help                   # CLI
-uv run coco init ./demo-workspace    # 建一个空工作空间（.coco/）
-```
+~~~bash
+uv sync
+cd web && npm install && npm run build && cd ..
+~~~
 
-前端：
+### 演示模式（不需要 API Key / 工作空间）
 
-```bash
-cd web
-npm install
-npm run build       # 构建到 src/coco/web/dist
-npm run dev         # 本地开发（/api、/ws 代理到 127.0.0.1:8765）
-```
+~~~bash
+uv run coco start --demo --no-browser --port 8765
+# 打开 http://127.0.0.1:8765
+~~~
 
-## CLI（M0）
+不带 `--port` 时会自动挑一个空闲端口并默认打开浏览器；如果 8765 被占用请换端口。演示模式内置「登录态 401 修复」群、3 张岗位卡、审批卡、待确认岗位卡与 3 个产物；模型配置只写入本次进程的临时目录，不会动你的 `~/.coco`。
 
-| 命令 | 状态 |
+### 真实模式
+
+~~~bash
+uv run coco init ./my-project --name "我的项目"
+uv run coco start --workspace ./my-project
+~~~
+
+打开页面后：左下角齿轮 → **模型配置** → 添加服务商（如 DeepSeek / OpenAI 兼容网关，填 Base URL、API Key、模型 ID 与上下文窗口）→ 保存 → 设默认模型 → 回群聊发消息。Coco 会按三类触发被叫醒；没配模型时它会在群里提示去配置。
+
+无头运行与时间线：
+
+~~~bash
+uv run coco run "修复登录态偶发 401，并补回归测试" --workspace ./my-project --timeout 180
+uv run coco trace default --workspace ./my-project
+~~~
+
+组织架构复制：
+
+~~~bash
+uv run coco export-org org.yaml --workspace ./a
+uv run coco init ./b
+uv run coco import-org org.yaml --workspace ./b
+~~~
+
+## CLI
+
+| 命令 | 说明 |
 |---|---|
-| `coco init [PATH] [--name] [--force]` | 可用：生成 `.coco/` 骨架（workspace/models/roles/groups/runs/memory，默认群 = owner + coco） |
-| `coco start` | 占位，M1 接入本地服务 + 事件演示（`--demo`） |
-| `coco run "<goal>"` | 占位，M2 接入真实引擎（无头） |
-| `coco trace <run_id>` | 占位，M1/M3 接入回放 |
+| `coco init [PATH] [--name] [--force]` | 生成 `.coco/` 骨架（workspace / roles / groups / runs / memory；默认群只有你 + coco） |
+| `coco start [--workspace PATH] [--port N] [--host H] [--demo] [--no-browser]` | 启动本地服务：REST + WebSocket + 已构建前端 |
+| `coco run "<goal>" [--workspace PATH] [--group ID] [--timeout SEC]` | 真实引擎无头跑一轮，结束后打印群聊记录与实例；超时退出码 2 |
+| `coco trace <group> [--workspace PATH] [--limit N]` | 回放该群事件账本时间线 |
+| `coco export-org <out.yaml> [--workspace PATH]` | 导出岗位卡设定与汇报关系 |
+| `coco import-org <org.yaml> [--workspace PATH]` | 导入岗位卡到另一个工作空间（不动群/记忆/记录） |
 
-## 里程碑
+## 数据与配置位置
 
-- **M0 骨架（已完成）**：`pyproject.toml`、Python 包（配置 schema、事件模型、workspace、CLI、最小 FastAPI 健康检查）、`web/` React + Vite + TS 脚手架、pytest/ruff、GitHub Actions CI、示例岗位卡与文档。
-- **M1 事件演示版**：`coco start --demo`（示例事件源驱动群聊 UI / 运行详情）、岗位卡与实例、群内「工作中」、模型配置页骨架。
-- **M2 真实引擎**：模型配置页（真实存储 + 测试连接）、OpenAI 兼容 provider、事件驱动 coco（只认三类触发）、岗位卡并发实例、审批 / 完全权限、工具与 worktree、todo 与汇报、`coco run`。
-- **M3 打磨**：回放与报告、错误恢复、预算、文档、打包。
+~~~text
+<project>/.coco/                 # 运行时工作空间（已在 .coco/.gitignore 忽略）
+├─ workspace.yaml                # 工作空间名与版本
+├─ roles/<role>.yaml             # 岗位卡
+├─ groups/<group>.yaml           # 群配置（名称、公告、岗位卡列表、群并发上限）
+├─ runs/<group>/events.jsonl     # 追加式事件流水账（可 trace / 回放）
+├─ memory/<group>/coco_memory.json  # coco 的压缩摘要块与已压缩到的消息序号
+└─ worktrees/<group>/<instance>/ # 实例独立 git worktree（仅 git 仓库；有改动时保留）
+
+$COCO_HOME 或 ~/.coco/            # 全局模型配置（不随工作空间走）
+├─ models.yaml                   # 服务商、模型、上下文窗口、默认模型
+└─ secrets.yaml                  # 各服务商 API Key（不进前端、不进岗位卡、不进账本）
+~~~
+
+## 仓库结构
+
+~~~text
+coco_agent/
+├─ pyproject.toml                # Python 3.11+ / hatchling / pytest / ruff
+├─ src/coco/
+│  ├─ cli.py                     # init / start / run / trace / export-org / import-org
+│  ├─ appconfig.py               # 全局 ModelRegistry（models.yaml + secrets.yaml）、连接测试、Key 掩码
+│  ├─ workspace.py               # .coco/ 工作空间骨架
+│  ├─ core/
+│  │  ├─ config.py               # RoleCard / GroupConfig / ProviderConfig / ModelInfo 等 schema
+│  │  ├─ events.py               # EventType + 三类触发规则 wakes_coco
+│  │  ├─ store.py                # WorkspaceStore：群/岗位卡读写、组织架构导出导入
+│  │  ├─ ledger.py               # 事件账本 JSONL
+│  │  ├─ room.py                 # 事件归约成前端/引擎用快照（含审批、岗位卡请求、产物）
+│  │  ├─ archive.py              # 群可见消息视图、search_history / read_history
+│  │  ├─ llm.py                  # OpenAI 兼容 chat + tool calling（httpx）
+│  │  ├─ prompts.py              # coco / 实例 / 摘要 / 工作笔记压缩提示词
+│  │  ├─ domaintools.py          # 领域工具（read/grep/git/write/edit/run_tests）
+│  │  ├─ worktree.py             # 实例独立 git worktree 创建 / 清理 / 改动检测
+│  │  ├─ tooldefs.py             # coco 与实例的协作工具 function-calling 定义
+│  │  ├─ triggers.py             # CocoScheduler：防抖 + 同群串行
+│  │  ├─ engine.py               # RoomEngine：账本、coco 审视、实例循环、审批、压缩、demo
+│  │  └─ demo.py                 # 演示群脚本（登录态 401 修复）
+│  ├─ server/
+│  │  ├─ runtime.py              # 多群引擎 + WebSocket 广播 + REST 业务操作
+│  │  └─ app.py                  # FastAPI：REST、/ws/groups/{id}、静态前端
+│  └─ web/dist/                  # 前端构建产物（gitignored，由 FastAPI 托管）
+├─ web/                          # React 19 + Vite 8 + TypeScript 5.9
+├─ tests/                        # pytest：配置/事件/存储/状态机/引擎/档案/LLM/服务端/CLI
+├─ examples/roles/               # 示例岗位卡（架构师 / 开发者 / 评审）
+├─ docs/
+│  ├─ design.md                  # 当前对齐版规范（§1–§8）+ 实现状态与差异（§9）
+│  └─ mockups/project-room.html  # 界面原型 v2（历史静态原型，实际界面以 web/ 为准）
+└─ .github/workflows/ci.yml      # Python（ruff + pytest）+ Web（build）CI
+~~~
+
+## 开发与测试
+
+~~~bash
+uv sync
+uv run ruff check .
+uv run pytest
+cd web && npm run build        # tsc --noEmit + vite build
+cd web && npm run dev          # 本地开发：/api 与 /ws 代理到 127.0.0.1:8765
+~~~
+
+## 已知未做（如实说明）
+
+- 记忆检索目前是关键词搜索 + 按消息 id 回读，向量检索未做（原设计标注为「以后」）。
+- 报告导出、预算控制、打包分发等打磨项尚未开始。
+- 岗位卡汇报关系当前固定为向 coco 汇报（组织导出里的 `relations` 为自描述字段）。
 
 ## 文档
 
-- [docs/design.md](docs/design.md)：当前对齐后的架构与规则摘要
-- [docs/mockups/project-room.html](docs/mockups/project-room.html)：界面原型 v2（coco 中枢版，单文件可直接打开）
+- [docs/design.md](docs/design.md)：当前对齐版规范（§1–§8）与 v0.2.0 实现状态（§9）
+- [docs/mockups/project-room.html](docs/mockups/project-room.html)：界面原型 v2（历史静态原型）
 
 ## License
 

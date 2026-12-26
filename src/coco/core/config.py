@@ -52,6 +52,7 @@ class GroupConfig(BaseModel):
     goal: str = ""
     role_cards: list[str] = Field(default_factory=list)
     max_running_instances: int = Field(default=4, ge=1, le=64)
+    coco_model: str = "default"
 
 
 class WorkspaceConfig(BaseModel):

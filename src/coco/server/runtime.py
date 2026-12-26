@@ -1,0 +1,222 @@
+"""Server runtime: workspace store, room engines, WebSocket broadcast."""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+from starlette.websockets import WebSocket
+
+from coco.appconfig import ModelRegistry
+from coco.core.config import GroupConfig, RoleCard
+from coco.core.demo import demo_group
+from coco.core.engine import RoomEngine
+from coco.core.store import WorkspaceStore
+
+Snapshot = dict[str, Any]
+
+
+class ConnectionManager:
+    def __init__(self) -> None:
+        self._conns: dict[str, set[WebSocket]] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    async def connect(self, group_id: str, ws: WebSocket) -> None:
+        self._conns.setdefault(group_id, set()).add(ws)
+        self._locks.setdefault(group_id, asyncio.Lock())
+
+    async def disconnect(self, group_id: str, ws: WebSocket) -> None:
+        self._conns.get(group_id, set()).discard(ws)
+
+    @staticmethod
+    async def send(ws: WebSocket, payload: dict[str, Any]) -> None:
+        try:
+            await ws.send_json(payload)
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def broadcast(self, group_id: str, payload: dict[str, Any]) -> None:
+        lock = self._locks.setdefault(group_id, asyncio.Lock())
+        async with lock:
+            for ws in list(self._conns.get(group_id, set())):
+                try:
+                    await ws.send_json(payload)
+                except Exception:  # noqa: BLE001
+                    self._conns.get(group_id, set()).discard(ws)
+
+
+class Runtime:
+    def __init__(
+        self,
+        workspace_root: str | Path | None = None,
+        *,
+        demo: bool = False,
+        models: ModelRegistry | None = None,
+        debounce: float = 0.6,
+    ) -> None:
+        self.demo = demo
+        self.debounce = debounce
+        if models is not None:
+            self.models = models
+        elif demo:
+            # Demo mode never reads or writes the user's real ~/.coco settings.
+            self.models = ModelRegistry(Path(tempfile.mkdtemp(prefix="coco-demo-")))
+        else:
+            self.models = ModelRegistry.load()
+        self.store: WorkspaceStore | None = None
+        if not demo:
+            root = Path(workspace_root or Path.cwd()).expanduser().resolve()
+            self.store = WorkspaceStore(root)
+            if not self.store.initialized:
+                raise RuntimeError(
+                    f"工作空间未初始化：{self.store.layout.coco_dir}（先在项目目录运行 `coco init`）"
+                )
+        self.engines: dict[str, RoomEngine] = {}
+        self.manager = ConnectionManager()
+
+    def _groups(self) -> list[GroupConfig]:
+        if self.demo:
+            return [demo_group()]
+        assert self.store is not None
+        return self.store.list_groups()
+
+    def group_list(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for group in self._groups():
+            working = 0
+            engine = self.engines.get(group.id)
+            if engine is None and self.demo:
+                engine = self.get_engine(group.id)
+            if engine is not None:
+                working = sum(1 for inst in engine.state.instances.values() if inst.working)
+            rows.append(
+                {
+                    "id": group.id,
+                    "name": group.name,
+                    "goal": group.goal,
+                    "role_count": len(group.role_cards),
+                    "working_count": working,
+                }
+            )
+        return rows
+
+    def workspace_info(self) -> dict[str, Any]:
+        name = "coco_agent demo" if self.demo else (self.store.workspace_name() if self.store else "coco_agent")
+        return {
+            "name": name,
+            "demo": self.demo,
+            "groups": self.group_list(),
+            "model_configured": self.demo or self.models.resolve(None) is not None,
+            "default_model": "demo" if self.demo else self.models.config.default_model,
+        }
+
+    def get_engine(self, group_id: str) -> RoomEngine | None:
+        if group_id in self.engines:
+            return self.engines[group_id]
+        if self.demo:
+            if group_id != "default":
+                return None
+            engine = RoomEngine(None, "default", self.models, demo=True, debounce=self.debounce)
+        else:
+            if self.store is None or self.store.get_group(group_id) is None:
+                return None
+            engine = RoomEngine(self.store, group_id, self.models, debounce=self.debounce)
+        engine.add_listener(self._make_listener(group_id))
+        self.engines[group_id] = engine
+        return engine
+
+    def _make_listener(self, group_id: str):
+        def _on_snapshot(snapshot: Snapshot) -> None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            loop.create_task(self.manager.broadcast(group_id, {"type": "snapshot", "room": snapshot}))
+
+        return _on_snapshot
+
+    async def start_engine(self, group_id: str) -> RoomEngine | None:
+        engine = self.get_engine(group_id)
+        if engine is not None:
+            await engine.start()
+        return engine
+
+    async def start_all(self) -> None:
+        for group in self._groups():
+            await self.start_engine(group.id)
+
+    async def shutdown(self) -> None:
+        for engine in list(self.engines.values()):
+            await engine.stop()
+
+    async def create_group(self, name: str, goal: str = "") -> GroupConfig:
+        if self.demo or self.store is None:
+            raise ValueError("演示模式不支持新建群")
+        return self.store.create_group(name=name, goal=goal)
+
+    async def update_group_settings(self, group_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        engine = self.get_engine(group_id)
+        if engine is None:
+            raise KeyError(f"group not found: {group_id}")
+        goal = data.get("goal") if isinstance(data.get("goal"), str) else None
+        coco_model = data.get("coco_model") if isinstance(data.get("coco_model"), str) else None
+        if coco_model is not None:
+            coco_model = coco_model.strip() or "default"
+            if coco_model != "default" and self.models.find_any_model(coco_model) is None:
+                raise ValueError(f"未知模型：{coco_model}")
+        await engine.update_group(goal=goal, coco_model=coco_model)
+        return {
+            "id": engine.group.id,
+            "name": engine.group.name,
+            "goal": engine.group.goal,
+            "coco_model": engine.group.coco_model,
+        }
+
+    async def upsert_role(self, role_id: str, data: dict[str, Any], group_id: str) -> RoleCard:
+        engine = self.get_engine(group_id)
+        if engine is None:
+            raise KeyError(f"group not found: {group_id}")
+        payload = dict(data)
+        payload.pop("group_id", None)
+        payload["id"] = role_id
+        card = RoleCard.model_validate(payload)
+        if self.store is not None:
+            self.store.save_role(card)
+        engine.roles[card.id] = card
+        if card.id not in engine.group.role_cards:
+            engine.group.role_cards.append(card.id)
+        if self.store is not None:
+            self.store.save_group(engine.group)
+        await engine._refresh()
+        return card
+
+    async def handle_ws_command(self, engine: RoomEngine, ws: WebSocket, data: dict[str, Any]) -> None:
+        cmd = str(data.get("type", ""))
+        try:
+            if cmd == "user_message":
+                await engine.submit_user_message(str(data.get("text", "")))
+            elif cmd == "resolve_approval":
+                ok = await engine.resolve_approval(
+                    str(data.get("approval_id", "")), str(data.get("decision", ""))
+                )
+                if not ok:
+                    await self.manager.send(ws, {"type": "error", "message": "这个审批已经处理过或不存在。"})
+            elif cmd == "resolve_role_card":
+                overrides = data.get("overrides") if isinstance(data.get("overrides"), dict) else None
+                ok = await engine.resolve_role_card_request(
+                    str(data.get("request_id", "")), str(data.get("decision", "")), overrides
+                )
+                if not ok:
+                    await self.manager.send(ws, {"type": "error", "message": "这条岗位卡确认已经处理过或不存在。"})
+            elif cmd == "stop_instance":
+                ok = await engine.stop_instance(str(data.get("instance_id", "")))
+                if not ok:
+                    await self.manager.send(ws, {"type": "error", "message": "这个实例不在运行中。"})
+            else:
+                await self.manager.send(ws, {"type": "error", "message": f"未知命令：{cmd}"})
+        except (ValidationError, ValueError, KeyError) as exc:
+            await self.manager.send(ws, {"type": "error", "message": str(exc)[:300]})
+

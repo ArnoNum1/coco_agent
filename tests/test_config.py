@@ -45,6 +45,7 @@ def test_group_config_defaults() -> None:
     group = GroupConfig(id="login-401", name="登录态 401 修复", role_cards=["developer", "reviewer"])
     assert group.role_cards == ["developer", "reviewer"]
     assert group.max_running_instances == 4
+    assert group.coco_model == "default"
 
 
 def test_models_config_find_model_ignores_disabled() -> None:

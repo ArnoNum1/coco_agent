@@ -1,6 +1,7 @@
 # coco_agent 设计摘要（当前对齐版）
 
 > 状态：与最近一轮方案对齐同步。`docs/mockups/project-room.html` 是 v2 原型（coco 中枢版），尚未完全反映本文的岗位卡、群内工作中、模型配置页与记忆模块。
+> 实现状态：§1–§8 为对齐规范（未改写）；v0.2.0 的落地情况、与原文的差异和尚未做的部分见文末 §9。
 
 ## 1. 定位
 
@@ -62,3 +63,32 @@
 - M1：`coco start --demo` 事件演示版 + 群聊 UI + 岗位卡/实例 + 群内工作中 + 模型配置页骨架。
 - M2：真实引擎（模型配置页 + provider、事件驱动 coco、岗位卡并发实例、权限模式、工具/worktree、todo 与汇报、`coco run`）。
 - M3：回放/报告、错误恢复、预算、文档、打包。
+
+## 9. 当前实现状态与差异说明（v0.2.0）
+
+> 本节只追加实现状态，不改写上面的规范；§1–§8 仍是对齐要求，原文标为「以后 / M3」的部分继续作为后续项。
+
+### 9.1 已按上文落地的能力
+
+- **§3 三类触发与流程**：`core/events.py` 的 `COCO_TRIGGER_EVENTS` 仅含 `user.message / agent.report / agent.question`；`core/triggers.py` 同群串行 + 防抖合并；`@岗位名 / @实例 / @coco` 规则写入 coco 提示词（`core/prompts.py`）并有测试（`tests/test_prompts.py`）。
+- **§4 权限与审批**：岗位卡 `approval / full`；审批卡只有群主能批/拒且不叫醒 coco；新建与修改岗位卡都通过 `propose_role_card` 发确认卡由用户最终确认（修改时以现有设定为底，只覆盖给出的字段；确认后才生效，切到完全权限必须用户确认）；个人 todo 仅本人 / coco（上下文中可见）/ 前端群主可见；群待办与群文件全员可读（`read_group_state / read_tasks / list_artifacts / read_artifact`），`update_group_todo / update_task` 发 `task.updated`，不触发 coco；`todo_write` 同理。
+- **§5 上下文与记忆**：按模型 `context_window` 约 75% 压缩；摘要块带消息序号范围（`from_seq–to_seq`），持久化在 `.coco/memory/<group>/coco_memory.json`；原文全量留在账本，`search_history / read_history` 可查（关键词 + 过滤）；出生包只含岗位卡 + 任务 brief + 群状态简报 + 工具提示；实例运行中压成工作笔记、不归档。
+- **§6 工具与模型配置**：
+  - coco 工具（`tooldefs.py: COCO_TOOL_SPECS`）：`send_message`、`spawn_instance`（可带 `worktree` 复用）、`stop_instance`、`propose_role_card`（新建 / 修改）、`update_group_state`、`update_group_todo`，以及只读工具 `search_history / read_history / read_group_state / read_tasks / list_roles / list_members / list_artifacts / read_artifact`；coco 不碰业务工具。
+  - 实例协作工具（`tooldefs.py: WORKER_COLLAB_TOOL_SPECS`）：`ask_coco`、`post_report`、`todo_write`、`update_task`、`search_history / read_history / read_group_state / read_tasks / list_roles / list_artifacts / read_artifact` + 岗位卡授权的领域工具（`read / grep / git_diff / git_log / write / edit / run_tests`）；权限模式只拦有副作用的领域工具。
+  - 模型配置页：全局 OpenAI 兼容服务商（Base URL、API Key、测试连接）、模型 `context_window / max_output_tokens / enabled`、默认模型全局；**coco 模型可按群覆盖**（`GroupConfig.coco_model`，群信息里可改，REST `PUT /api/groups/{id}/settings`），岗位卡 `model` 可覆盖；Key 只存后端、界面掩码、不进岗位卡/账本、不随组织复制。
+  - 实例 worktree 隔离（M2 的 worktree 项）：工作空间为 git 仓库根目录时，实例在 `.coco/worktrees/<group>/<instance>`（分支 `coco/<role>-<instance>`）中执行领域工具；有改动的 worktree 结束后保留并在运行详情显示分支/路径，无改动的自动清理；评审/返工可通过 `spawn_instance(worktree=原实例 id 或分支名)` 复用；非 git 仓库回退到工作空间根目录。
+- **§7 界面**：三栏 Web UI、群头部工作中实例、运行详情 / 群信息（公告、群状态简报、coco 模型选择、岗位卡名册、群待办、群文件）、岗位卡资料与编辑、审批卡、新建/修改岗位卡确认卡、全局模型配置页、移动端堆叠；`docs/mockups/project-room.html` 保留为 v2 历史原型，实际界面在 `web/`。
+- **§8 技术**：Python 3.11+ / FastAPI + WebSocket / Pydantic / 追加式事件账本；React + Vite + TS 构建到 `src/coco/web/dist`；运行时依赖包含 `httpx` 与 `websockets`（`uv export --no-dev` 已核对，纯运行环境可导入）；`WorkspaceStore` / `ModelRegistry` 使用可重入锁 + 临时文件原子替换写入，避免 HTTP 并发读写看到半截 YAML。
+
+### 9.2 与原文的落地差异
+
+- **数据目录**：按后续对齐决定，模型服务商配置改为**全局**存放在 `$COCO_HOME`（默认 `~/.coco`）的 `models.yaml` + `secrets.yaml`，不再放 `.coco/models.yaml`（避免 Key 随工作空间 / 组织复制）；工作空间 `.coco/` 下为 `workspace.yaml / roles/ / groups/ / runs/ / memory/ / worktrees/`。
+- **群待办来源**：有显式维护（`update_group_todo / update_task` → `task.updated`）时以显式条目为准；尚未维护时回退展示由实例任务派生的列表。
+- **组织架构复制**：`coco export-org / import-org` 只带岗位卡设定与汇报关系（统一向 coco 汇报），不带群、记忆、todo、聊天、运行记录、产物。
+
+### 9.3 尚未做 / 后续项（原文明确为后续或未覆盖）
+
+- 向量检索（原文 §5 写明「向量检索以后」）；当前为关键词搜索 + 过滤 + 按 id 回读。
+- M3 打磨项：报告导出、错误恢复策略、预算、打包分发（`coco trace` 已提供基础时间线回放）。
+- 岗位卡汇报关系固定向 coco 汇报，尚无多级汇报层级配置。

@@ -11,7 +11,6 @@ import yaml
 
 WORKSPACE_DIRNAME = ".coco"
 WORKSPACE_FILE = "workspace.yaml"
-MODELS_FILE = "models.yaml"
 SUBDIRS = ("roles", "groups", "runs", "memory")
 
 
@@ -33,10 +32,6 @@ class WorkspaceLayout:
     @property
     def workspace_file(self) -> Path:
         return self.coco_dir / WORKSPACE_FILE
-
-    @property
-    def models_file(self) -> Path:
-        return self.coco_dir / MODELS_FILE
 
     @property
     def roles_dir(self) -> Path:
@@ -87,7 +82,7 @@ def init_workspace(
     for sub in SUBDIRS:
         (layout.coco_dir / sub).mkdir(parents=True, exist_ok=True)
 
-    # Runtime data (keys, chats, memory) stays out of version control.
+    # Runtime data (chats, memory, keys stay in COCO_HOME) out of version control.
     (layout.coco_dir / ".gitignore").write_text("*\n", encoding="utf-8")
 
     workspace_doc = {
@@ -95,11 +90,6 @@ def init_workspace(
         "version": 1,
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
-    models_doc = {
-        "providers": [],
-        "default_model": None,
-    }
     _dump_yaml(layout.workspace_file, workspace_doc)
-    _dump_yaml(layout.models_file, models_doc)
     _dump_yaml(layout.groups_dir / "default.yaml", default_group_document())
     return layout
