@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,22 @@ from coco.appconfig import ModelRegistry, test_connection
 from coco.core.config import ProviderConfig
 from coco.server.runtime import Runtime
 
-WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
+
+def _resolve_web_dist() -> Path:
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "coco" / "web" / "dist")
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "coco" / "web" / "dist")
+    candidates.append(Path(__file__).resolve().parents[1] / "web" / "dist")
+    for candidate in candidates:
+        if (candidate / "index.html").exists():
+            return candidate
+    return candidates[-1]
+
+
+WEB_DIST = _resolve_web_dist()
 
 
 def create_app(

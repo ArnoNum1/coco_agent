@@ -2,7 +2,7 @@
 
 > 群聊式多 Agent 协作工作台：每个群默认一个主管 **coco**，按**岗位卡**唤起临时实例干活；本地 Web UI 为主，无头 CLI 复用同一内核。
 
-当前状态：**v0.2.0 可用**。演示模式（`coco start --demo`）与真实引擎（事件驱动 coco、岗位卡并发实例、审批/权限模式、实例 git worktree 隔离、记忆压缩与冻结档案、群待办与群文件工具、全局模型配置与按群 coco 模型覆盖、`coco run/trace`、组织架构导出导入）已落地，后端带着 79 项 pytest 测试（含真实 HTTP 假模型往返、worktree 评审复用、群设置与并发写安全测试），界面经过 1440×900 与 375×812 无头浏览器端到端验证。
+当前状态：**v0.2.0 可用**。Windows 桌面版 `coco-agent.exe` 已可双击打开独立工作台窗口（WebView2）；演示模式（`coco start --demo`）与真实引擎（事件驱动 coco、岗位卡并发实例、审批/权限模式、实例 git worktree 隔离、记忆压缩与冻结档案、群待办与群文件工具、全局模型配置与按群 coco 模型覆盖、`coco run/trace`、组织架构导出导入）已落地，后端带着 86 项 pytest 测试，界面经过无头浏览器端到端验证，exe 经冻结自检、真实窗口与单实例关窗验证。
 
 ## 已经能做什么
 
@@ -27,6 +27,33 @@
 ~~~bash
 uv sync
 cd web && npm install && npm run build && cd ..
+~~~
+
+### 桌面版 exe（Windows，双击即用）
+
+每个较大版本升级会在 GitHub Releases 附带一个 Windows x64 单文件 exe（命名 `coco-agent-vX.Y.Z-windows-x64.exe`，约 20MB，不依赖本机 Python / Node / uv）：
+
+1. 从 GitHub Releases 下载 exe，放到任意项目文件夹（也可单独放一个空文件夹）；
+2. 双击 `coco-agent.exe` 即可打开独立桌面窗口（WebView2）；首次会自动在 **exe 所在目录**初始化 `.coco/` 工作空间；
+3. 再次双击同一个 exe 只会复用已运行的服务并打开新窗口；关闭最后一个窗口时本地服务自动停止；运行日志在 `.coco/desktop.log`；
+4. 找不到 WebView2 时会自动回退到 Edge 应用窗口 / 默认浏览器；若 exe 所在目录不可写，会回退到 `~/.coco/workspace`。
+
+可选参数（右键快捷方式里加）：`--workspace PATH` 指定其他工作空间、`--port N`、`--demo` 演示模式；自检：`coco-agent.exe --smoke-test out.json`。
+
+本地构建 exe：
+
+~~~bash
+uv sync --extra desktop          # 安装 pywebview + 构建依赖
+cd web && npm ci && npm run build && cd ..
+uv run python scripts/build_exe.py
+# 产物：dist/coco-agent-v0.2.0-windows-x64.exe
+~~~
+
+发布新版本 exe（较大版本升级）：更新 `pyproject.toml / src/coco/__init__.py / web/package.json` 版本号并提交，然后推送 tag，GitHub Actions 工作流 `Release` 会自动跑测试、构建前端、打包并自检 exe，再把它挂到该版本的 GitHub Release：
+
+~~~bash
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ~~~
 
 ### 演示模式（不需要 API Key / 工作空间）
@@ -94,8 +121,12 @@ $COCO_HOME 或 ~/.coco/            # 全局模型配置（不随工作空间走�
 ~~~text
 coco_agent/
 ├─ pyproject.toml                # Python 3.11+ / hatchling / pytest / ruff
+├─ coco-agent.spec               # PyInstaller 单文件 exe 配置（内嵌前端 dist 与 pywebview）
+├─ scripts/build_exe.py          # 本地/CI 构建 exe 脚本
+├─ packaging/coco-agent.ico      # exe 图标
 ├─ src/coco/
 │  ├─ cli.py                     # init / start / run / trace / export-org / import-org
+│  ├─ desktop.py                 # 桌面 exe 入口：独立窗口、默认工作空间=exe目录、单实例、关窗停服务
 │  ├─ appconfig.py               # 全局 ModelRegistry（models.yaml + secrets.yaml）、连接测试、Key 掩码
 │  ├─ workspace.py               # .coco/ 工作空间骨架
 │  ├─ core/
@@ -123,7 +154,9 @@ coco_agent/
 ├─ docs/
 │  ├─ design.md                  # 当前对齐版规范（§1–§8）+ 实现状态与差异（§9）
 │  └─ mockups/project-room.html  # 界面原型 v2（历史静态原型，实际界面以 web/ 为准）
-└─ .github/workflows/ci.yml      # Python（ruff + pytest）+ Web（build）CI
+└─ .github/workflows/
+   ├─ ci.yml                     # Python（ruff + pytest）+ Web（build）CI
+   └─ release.yml                # 推送 v* tag：测试 + 构建前端 + 打包/自检 exe + GitHub Release
 ~~~
 
 ## 开发与测试
@@ -134,12 +167,17 @@ uv run ruff check .
 uv run pytest
 cd web && npm run build        # tsc --noEmit + vite build
 cd web && npm run dev          # 本地开发：/api 与 /ws 代理到 127.0.0.1:8765
+
+# 构建 Windows 桌面 exe（需额外安装 desktop 可选依赖）
+uv sync --extra desktop
+uv run python scripts/build_exe.py
 ~~~
 
 ## 已知未做（如实说明）
 
 - 记忆检索目前是关键词搜索 + 按消息 id 回读，向量检索未做（原设计标注为「以后」）。
-- 报告导出、预算控制、打包分发等打磨项尚未开始。
+- 报告导出、预算控制、错误恢复等其他打磨项尚未开始。
+- 桌面 exe 目前仅 Windows x64，且未做代码签名（SmartScreen/杀毒软件可能提示）；macOS/Linux 桌面包未做。
 - 岗位卡汇报关系当前固定为向 coco 汇报（组织导出里的 `relations` 为自描述字段）。
 
 ## 文档

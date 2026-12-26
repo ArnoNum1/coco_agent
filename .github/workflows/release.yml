@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.11"
+
+      - name: Sync Python dependencies (desktop extra + dev)
+        run: uv sync --locked --extra desktop
+
+      - name: Lint and test
+        run: |
+          uv run ruff check .
+          uv run pytest
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Windows exe
+        run: uv run python scripts/build_exe.py
+
+      - name: Smoke test frozen exe
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $tmp = Join-Path $env:RUNNER_TEMP ("coco-exe-" + [guid]::NewGuid().ToString('N').Substring(0,8))
+          New-Item -ItemType Directory -Path $tmp | Out-Null
+          Copy-Item "dist/coco-agent-v$ver-windows-x64.exe" (Join-Path $tmp "coco-agent.exe")
+          $out = Join-Path $tmp "smoke.json"
+          $p = Start-Process -FilePath (Join-Path $tmp "coco-agent.exe") -ArgumentList "--smoke-test", $out -Wait -PassThru
+          if (Test-Path $out) { Get-Content $out }
+          if ($p.ExitCode -ne 0) { exit 1 }
+          $j = Get-Content $out -Raw | ConvertFrom-Json
+          if (-not $j.ok -or -not $j.initialized -or -not $j.health -or -not $j.index_ok) { exit 1 }
+          if ($j.workspace -ne $tmp) { Write-Error ("workspace mismatch: " + $j.workspace); exit 1 }
+
+      - name: Upload workflow artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coco-agent-windows-x64
+          path: dist/coco-agent-v*-windows-x64.exe
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/coco-agent-v*-windows-x64.exe
+          generate_release_notes: true
+          fail_on_unmatched_files: true

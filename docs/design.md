@@ -80,6 +80,7 @@
   - 实例 worktree 隔离（M2 的 worktree 项）：工作空间为 git 仓库根目录时，实例在 `.coco/worktrees/<group>/<instance>`（分支 `coco/<role>-<instance>`）中执行领域工具；有改动的 worktree 结束后保留并在运行详情显示分支/路径，无改动的自动清理；评审/返工可通过 `spawn_instance(worktree=原实例 id 或分支名)` 复用；非 git 仓库回退到工作空间根目录。
 - **§7 界面**：三栏 Web UI、群头部工作中实例、运行详情 / 群信息（公告、群状态简报、coco 模型选择、岗位卡名册、群待办、群文件）、岗位卡资料与编辑、审批卡、新建/修改岗位卡确认卡、全局模型配置页、移动端堆叠；`docs/mockups/project-room.html` 保留为 v2 历史原型，实际界面在 `web/`。
 - **§8 技术**：Python 3.11+ / FastAPI + WebSocket / Pydantic / 追加式事件账本；React + Vite + TS 构建到 `src/coco/web/dist`；运行时依赖包含 `httpx` 与 `websockets`（`uv export --no-dev` 已核对，纯运行环境可导入）；`WorkspaceStore` / `ModelRegistry` 使用可重入锁 + 临时文件原子替换写入，避免 HTTP 并发读写看到半截 YAML。
+- **Windows 桌面 exe（新增交付形态，不改写上文规范）**：`src/coco/desktop.py` 为双击入口——独立 WebView2 窗口（pywebview，失败回退 Edge 应用窗口/默认浏览器）；默认工作空间为 **exe 所在目录**（首次自动 `init_workspace`，不可写时回退 `~/.coco/workspace`）；单实例（`.coco/desktop.json` + 健康探测，第二次双击复用已有服务）；关闭最后一个窗口自动停服务；`--smoke-test` 自检内置前端与资源。`server/app.py` 兼容 PyInstaller 冻结资源路径；`coco-agent.spec` + `scripts/build_exe.py` + `.github/workflows/release.yml` 在推送 `v*` tag 时自动测试、构建前端、打包并自检 exe，再发布到对应 GitHub Release（较大版本升级发版；仓库不提交二进制）。无头 CLI 仍通过 `uv run coco`，不再单独出 CLI exe。
 
 ### 9.2 与原文的落地差异
 
@@ -90,5 +91,6 @@
 ### 9.3 尚未做 / 后续项（原文明确为后续或未覆盖）
 
 - 向量检索（原文 §5 写明「向量检索以后」）；当前为关键词搜索 + 过滤 + 按 id 回读。
-- M3 打磨项：报告导出、错误恢复策略、预算、打包分发（`coco trace` 已提供基础时间线回放）。
+- M3 打磨项：报告导出、错误恢复策略、预算（`coco trace` 已提供基础时间线回放；Windows exe 打包已在 §9.1 落地）。
 - 岗位卡汇报关系固定向 coco 汇报，尚无多级汇报层级配置。
+- 桌面 exe 仅支持 Windows x64，未做代码签名（SmartScreen/杀毒软件可能提示）；macOS/Linux 桌面包未做。

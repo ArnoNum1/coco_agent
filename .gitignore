@@ -12,6 +12,10 @@ web/node_modules/
 web/dist/
 src/coco/web/dist/
 
+# Python build artifacts (exe)
+/build/
+/dist/
+
 # Runtime workspace data (keys, chats, memory)
 .coco/
 
