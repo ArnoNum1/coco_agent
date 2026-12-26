@@ -10,6 +10,7 @@ export interface RoleCard {
   tools: string[];
   permission_mode: PermissionMode;
   max_concurrent: number;
+  markdown: string;
 }
 
 export interface GroupInfo {
@@ -75,6 +76,7 @@ export interface Approval {
 export interface RoleRequest {
   id: string;
   draft: Partial<RoleCard>;
+  markdown?: string;
   status: string;
   ts: string;
   role_id: string;
@@ -159,6 +161,7 @@ export interface TestResult {
   ok: boolean;
   status: number;
   models: string[];
+  meta?: Record<string, { context_window?: number; max_output_tokens?: number }>;
   error: string;
 }
 
@@ -167,6 +170,7 @@ export interface RoleOverrides {
   model?: string;
   max_concurrent?: number;
   name?: string;
+  markdown?: string;
 }
 
 export type WSCommand =

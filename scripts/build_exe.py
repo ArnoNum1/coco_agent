@@ -19,18 +19,32 @@ def main() -> int:
     if not (dist / "index.html").exists():
         print("前端尚未构建：请先运行 cd web && npm ci && npm run build", file=sys.stderr)
         return 1
-    cmd = [sys.executable, "-m", "PyInstaller", "coco-agent.spec", "--noconfirm", "--clean"]
+    from coco import __version__
+
+    version = __version__
+    dist_dir = ROOT / "dist" / ("v" + version)
+    if dist_dir.exists():
+        shutil.rmtree(dist_dir)
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "coco-agent.spec",
+        "--noconfirm",
+        "--clean",
+        "--distpath",
+        str(dist_dir),
+    ]
     proc = subprocess.run(cmd, cwd=ROOT)
     if proc.returncode != 0:
         return proc.returncode
-    from coco import __version__
-
-    source = ROOT / "dist" / "coco-agent.exe"
+    source = dist_dir / "coco-agent.exe"
     if not source.exists():
-        print("未找到 dist/coco-agent.exe", file=sys.stderr)
+        print("未找到 " + str(source), file=sys.stderr)
         return 1
-    target = ROOT / "dist" / ("coco-agent-v" + __version__ + "-windows-x64.exe")
-    shutil.copy2(source, target)
+    target = dist_dir / ("coco-agent-v" + version + "-windows-x64.exe")
+    source.replace(target)
     size_mb = target.stat().st_size / 1024 / 1024
     print("built: " + str(target) + " (" + format(size_mb, ".1f") + " MB)")
     return 0

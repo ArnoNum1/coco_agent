@@ -181,10 +181,13 @@ class Runtime:
             raise KeyError(f"group not found: {group_id}")
         payload = dict(data)
         payload.pop("group_id", None)
+        markdown = payload.pop("markdown", None)
         payload["id"] = role_id
         card = RoleCard.model_validate(payload)
         if self.store is not None:
             self.store.save_role(card)
+        if isinstance(markdown, str):
+            engine.set_role_markdown(card.id, markdown)
         engine.roles[card.id] = card
         if card.id not in engine.group.role_cards:
             engine.group.role_cards.append(card.id)

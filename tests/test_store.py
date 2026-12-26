@@ -48,6 +48,7 @@ def test_export_and_import_org_only_copies_role_settings(tmp_path: Path) -> None
     src = WorkspaceStore(src_root)
     src.save_role(RoleCard(id="developer", name="开发者", instructions="写代码", max_concurrent=2))
     src.save_role(RoleCard(id="reviewer", name="评审", permission_mode="full", tools=["read"]))
+    src.save_role_markdown("developer", "# 开发者\n\n## 职责\n- 写代码并补测试\n")
     src.create_group("Secret Group", goal="不该被复制")
     (src.layout.memory_dir / "default").mkdir(parents=True, exist_ok=True)
     (src.layout.memory_dir / "default" / "private.txt").write_text("秘密记忆", encoding="utf-8")
@@ -62,6 +63,8 @@ def test_export_and_import_org_only_copies_role_settings(tmp_path: Path) -> None
     assert "Secret Group" not in dumped
     assert "秘密记忆" not in dumped
     assert "groups" not in doc and "memory" not in doc and "runs" not in doc
+    assert doc["markdowns"]["developer"].startswith("# 开发者")
+    assert "写代码并补测试" in dumped
 
     dst_root = tmp_path / "dst"
     init_workspace(dst_root, name="Dest")
@@ -70,6 +73,9 @@ def test_export_and_import_org_only_copies_role_settings(tmp_path: Path) -> None
     assert [c.id for c in cards] == ["developer", "reviewer"]
     assert dst.get_role("developer").max_concurrent == 2  # type: ignore[union-attr]
     assert dst.get_role("reviewer").permission_mode.value == "full"  # type: ignore[union-attr]
+    assert dst.read_role_markdown("developer").startswith("# 开发者")
+    assert "写代码并补测试" in dst.read_role_markdown("developer")
+    assert dst.read_role_markdown("reviewer") == ""
     assert [g.id for g in dst.list_groups()] == ["default"]
     assert not any(dst.layout.memory_dir.iterdir())
     assert not any((dst.layout.runs_dir).iterdir())

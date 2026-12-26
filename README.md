@@ -2,22 +2,22 @@
 
 > 群聊式多 Agent 协作工作台：每个群默认一个主管 **coco**，按**岗位卡**唤起临时实例干活；本地 Web UI 为主，无头 CLI 复用同一内核。
 
-当前状态：**v0.2.0 可用**。Windows 桌面版 `coco-agent.exe` 已可双击打开独立工作台窗口（WebView2）；演示模式（`coco start --demo`）与真实引擎（事件驱动 coco、岗位卡并发实例、审批/权限模式、实例 git worktree 隔离、记忆压缩与冻结档案、群待办与群文件工具、全局模型配置与按群 coco 模型覆盖、`coco run/trace`、组织架构导出导入）已落地，后端带着 86 项 pytest 测试，界面经过无头浏览器端到端验证，exe 经冻结自检、真实窗口与单实例关窗验证。
+当前状态：**v0.3.0 可用**。Windows 桌面版 `coco-agent.exe` 已可双击打开独立工作台窗口（WebView2）；演示模式（`coco start --demo`）与真实引擎（事件驱动 coco、岗位卡并发实例与职责 Markdown、审批/权限模式、实例 git worktree 隔离、记忆压缩与冻结档案、群待办与群文件工具、全局模型配置/一键添加全部模型/按群 coco 模型覆盖、`coco run/trace`、组织架构导出导入）已落地，后端带着 88 项 pytest 测试，界面经过无头浏览器端到端验证，exe 经冻结自检、真实窗口与单实例关窗验证。
 
 ## 已经能做什么
 
 - **群聊式本地 Web UI**（React 19 + Vite + TypeScript，构建后由 FastAPI 静态托管）：
   - PC 微信式三栏：左 = 群列表；中 = 群聊（你的消息、coco 分派/回复、实例最终汇报、`@coco` 提问、审批卡、新建/修改岗位卡确认卡）+ 群公告条 + 输入框；右 = 运行详情 / 群信息（公告与群状态简报、coco 模型、岗位卡名册、群待办、群文件）。
-  - 正在工作的实例挂在**群头部**（小标签 + 转圈）；点开看运行步骤、个人 todo_list，可停止实例；点岗位卡看设定卡与历史实例，可直接编辑岗位卡（名称、简介、人设、指令、模型、权限模式、并发上限、领域工具）。
+  - 正在工作的实例挂在**群头部**（小标签 + 转圈）；点开看运行步骤、个人 todo_list，可停止实例；点岗位卡看设定卡、渲染后的职责 Markdown、历史实例，可直接编辑岗位卡（名称、简介、人设、指令、职责 Markdown、模型、权限模式、并发上限、领域工具）。
   - 窄屏自动堆叠为单列（顶部群栏 → 聊天 → 运行详情/群信息）。
 - **事件驱动引擎**：所有事件追加写入 `.coco/runs/<group>/events.jsonl`；**只有三类事件叫醒 coco**：`user.message`、`agent.report`、`agent.question`（同群串行、短时防抖合并、可沉默）。审批结果、`todo` 更新、内部步骤、coco 自己的消息都不会触发。
-- **岗位卡与临时实例**：coco 从岗位卡唤起实例（可并行多个），受岗位卡 `max_concurrent` 与群 `max_running_instances` 双重限制；实例用完回收，岗位卡长期保留。新建或修改岗位卡都由 coco 发起确认卡（修改以现有设定为底），**权限模式、模型、并发上限由你最终确认**。
-- **权限模式**：非 coco 岗位卡为 `approval`（只读放行，`write/edit/run_tests` 等有副作用动作弹审批给群主）或 `full`（工具直接使用）。审批卡只有群主能批/拒，结果直接给实例，不叫醒 coco。群待办与群文件全员可读（`read_group_state / read_tasks / list_artifacts / read_artifact`），更新走 `update_group_todo / update_task`，不唤醒任何人。
+- **岗位卡与临时实例**：coco 从岗位卡唤起实例（可并行多个），受岗位卡 `max_concurrent` 与群 `max_running_instances` 双重限制；实例用完回收，岗位卡长期保留。新建或修改岗位卡都由 coco 发起确认卡（修改以现有设定为底），**权限模式、模型、并发上限与职责 Markdown 由你最终确认**；coco 的上下文带可用模型清单，可以按职责指定岗位卡模型（后端校验必须是已启用模型或 default）。每张岗位卡配一份独立职责 Markdown（`.coco/roles/<role_id>.md`），由 coco 在确认卡里起草、你确认或修改后保存，资料页渲染展示，实例出生时也会看到，组织导出导入一并带走。
+- **权限模式**：非 coco 岗位卡为 `approval`（只读放行，`write/edit/run_tests` 等有副作用动作弹审批给群主）或 `full`（工具直接使用）。审批卡只有群主能批/拒，结果直接给实例，不叫醒 coco。coco 每次被叫醒（一次审视）最多发一条群文本消息：已经用 `send_message` 说明过就不再补发总结，避免重复。群待办与群文件全员可读（`read_group_state / read_tasks / list_artifacts / read_artifact`），更新走 `update_group_todo / update_task`，不唤醒任何人。
 - **记忆与冷冻档案**：coco 的群聊上下文在约 75% `context_window` 时压缩——旧段摘要留在上下文（带消息序号范围），原文仍完整留在账本并可检索（`search_history / read_history`）；压缩块存 `.coco/memory/<group>/coco_memory.json`。新实例出生包 = 岗位卡 + 任务 brief + 群状态简报（+ 查历史提示）；实例运行中满了直接压成工作笔记，不归档。
 - **工具**：coco 有管理工具（`send_message / spawn_instance / stop_instance / propose_role_card / update_group_state / update_group_todo`）与只读工具（`search_history / read_history / read_group_state / read_tasks / list_roles / list_members / list_artifacts / read_artifact`），不碰业务工具；实例有 `ask_coco / post_report / todo_write / update_task` + 同一组只读工具 + 岗位卡授权的领域工具（`read / grep / git_diff / git_log / write / edit / run_tests`）。
 - **实例 worktree 隔离**：工作空间是 git 仓库根目录时，每个实例自动获得独立 worktree（`.coco/worktrees/<群>/<实例>`）和分支（`coco/<岗位>-<实例 id>`），领域工具全部在 worktree 内执行；有改动的 worktree 在实例结束后保留供验收/合并（运行详情显示分支与路径），无改动的自动清理；评审等后续实例可用 `spawn_instance(worktree=原实例 id 或分支名)` 复用同一 worktree。非 git 仓库自动回退到工作空间根目录。
-- **全局模型配置**：设置页管理 OpenAI 兼容服务商（Base URL、API Key、测试连接、模型列表与 `context_window`、默认模型），coco 模型可按群覆盖（群信息里选，岗位卡也可单独覆盖模型）。配置存在 `COCO_HOME`（默认 `~/.coco`）的 `models.yaml` 与 `secrets.yaml`，不随工作空间或组织架构复制，不写进岗位卡；界面与接口只返回掩码（`sk-…xxxx`）。
-- **组织架构复制**：`coco export-org` / `coco import-org` 只带走岗位卡设定与汇报关系（全部岗位向 coco 汇报），不带群、记忆、todo、聊天、运行记录或产物。
+- **全局模型配置**：设置页管理 OpenAI 兼容服务商（Base URL、API Key、测试连接、模型列表与 `context_window`、默认模型）；测试连接后可**一键添加该服务商全部模型**（批量默认上下文窗口 128000，可改；服务商返回上下文元数据则优先采用，已存在模型不重复添加）；coco 模型可按群覆盖（群信息里选），岗位卡可单独覆盖模型。配置存在 `COCO_HOME`（默认 `~/.coco`）的 `models.yaml` 与 `secrets.yaml`，不随工作空间或组织架构复制，不写进岗位卡；界面与接口只返回掩码（`sk-…xxxx`）。
+- **组织架构复制**：`coco export-org` / `coco import-org` 带走岗位卡设定、职责 Markdown 与汇报关系（全部岗位向 coco 汇报），不带群、记忆、todo、聊天、运行记录或产物。
 - **CLI**：`init / start / run / trace / export-org / import-org`。
 
 ## 快速开始
@@ -31,7 +31,7 @@ cd web && npm install && npm run build && cd ..
 
 ### 桌面版 exe（Windows，双击即用）
 
-每个较大版本升级会在 GitHub Releases 附带一个 Windows x64 单文件 exe（命名 `coco-agent-vX.Y.Z-windows-x64.exe`，约 20MB，不依赖本机 Python / Node / uv）：
+每个较大版本升级会在 GitHub Releases 附带一个 Windows x64 单文件 exe（命名 `coco-agent-vX.Y.Z-windows-x64.exe`，约 20MB，不依赖本机 Python / Node / uv）；本地构建产物按版本归档在 `dist/vX.Y.Z/` 文件夹（只放 exe）：
 
 1. 从 GitHub Releases 下载 exe，放到任意项目文件夹（也可单独放一个空文件夹）；
 2. 双击 `coco-agent.exe` 即可打开独立桌面窗口（WebView2）；首次会自动在 **exe 所在目录**初始化 `.coco/` 工作空间；
@@ -46,7 +46,7 @@ cd web && npm install && npm run build && cd ..
 uv sync --extra desktop          # 安装 pywebview + 构建依赖
 cd web && npm ci && npm run build && cd ..
 uv run python scripts/build_exe.py
-# 产物：dist/coco-agent-v0.2.0-windows-x64.exe
+# 产物：dist/v0.3.0/coco-agent-v0.3.0-windows-x64.exe
 ~~~
 
 发布新版本 exe（较大版本升级）：更新 `pyproject.toml / src/coco/__init__.py / web/package.json` 版本号并提交，然后推送 tag，GitHub Actions 工作流 `Release` 会自动跑测试、构建前端、打包并自检 exe，再把它挂到该版本的 GitHub Release：
@@ -97,7 +97,7 @@ uv run coco import-org org.yaml --workspace ./b
 | `coco start [--workspace PATH] [--port N] [--host H] [--demo] [--no-browser]` | 启动本地服务：REST + WebSocket + 已构建前端 |
 | `coco run "<goal>" [--workspace PATH] [--group ID] [--timeout SEC]` | 真实引擎无头跑一轮，结束后打印群聊记录与实例；超时退出码 2 |
 | `coco trace <group> [--workspace PATH] [--limit N]` | 回放该群事件账本时间线 |
-| `coco export-org <out.yaml> [--workspace PATH]` | 导出岗位卡设定与汇报关系 |
+| `coco export-org <out.yaml> [--workspace PATH]` | 导出岗位卡设定、职责 Markdown 与汇报关系 |
 | `coco import-org <org.yaml> [--workspace PATH]` | 导入岗位卡到另一个工作空间（不动群/记忆/记录） |
 
 ## 数据与配置位置
@@ -106,6 +106,7 @@ uv run coco import-org org.yaml --workspace ./b
 <project>/.coco/                 # 运行时工作空间（已在 .coco/.gitignore 忽略）
 ├─ workspace.yaml                # 工作空间名与版本
 ├─ roles/<role>.yaml             # 岗位卡
+├─ roles/<role>.md               # 岗位职责说明（Markdown，coco 起草 / 可编辑）
 ├─ groups/<group>.yaml           # 群配置（名称、公告、岗位卡列表、群并发上限）
 ├─ runs/<group>/events.jsonl     # 追加式事件流水账（可 trace / 回放）
 ├─ memory/<group>/coco_memory.json  # coco 的压缩摘要块与已压缩到的消息序号
@@ -148,6 +149,7 @@ coco_agent/
 │  │  ├─ runtime.py              # 多群引擎 + WebSocket 广播 + REST 业务操作
 │  │  └─ app.py                  # FastAPI：REST、/ws/groups/{id}、静态前端
 │  └─ web/dist/                  # 前端构建产物（gitignored，由 FastAPI 托管）
+├─ dist/vX.Y.Z/                  # 本地 exe 构建产物（gitignored，按版本文件夹归档，只放 exe）
 ├─ web/                          # React 19 + Vite 8 + TypeScript 5.9
 ├─ tests/                        # pytest：配置/事件/存储/状态机/引擎/档案/LLM/服务端/CLI
 ├─ examples/roles/               # 示例岗位卡（架构师 / 开发者 / 评审）

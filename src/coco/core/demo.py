@@ -55,6 +55,14 @@ def demo_roles() -> dict[str, RoleCard]:
     return {c.id: c for c in cards}
 
 
+def demo_role_markdowns() -> dict[str, str]:
+    return {
+        "architect": "# 架构师\n\n## 岗位职责\n- 先读代码与调用链，给出根因证据。\n- 给出方案与取舍，偏好最简可行方案。\n\n## 边界\n- 不直接修改业务代码。\n- 交付：根因分析 + 方案建议。\n",
+        "developer": "# 开发者\n\n## 岗位职责\n- 只实现 coco 派发的任务范围。\n- 改动后运行测试并补回归测试。\n- 通过 post_report 汇报改动、测试结果与风险。\n\n## 协作\n- 拿不准先在群里 @coco 提问。\n",
+        "reviewer": "# 评审\n\n## 岗位职责\n- 只依据 diff 与测试证据下结论。\n- 给出 PASS / CHANGES_REQUIRED、具体修改点与缺失测试。\n\n## 边界\n- 只评审，不直接改业务代码。\n",
+    }
+
+
 DIFF_EXCERPT = """diff --git a/src/auth/refresh.ts b/src/auth/refresh.ts
 @@ -1,12 +1,41 @@
 -export async function refreshToken(): Promise<string> {
@@ -236,6 +244,7 @@ def build_demo_events() -> list[Event]:
         {
             "id": "rc-demo-1",
             "reason": "另外建议新增一个「安全审计」岗位，审查认证相关改动；权限和模型请你确认。",
+            "markdown": "# 安全审计\n\n## 岗位职责\n- 审查认证、会话与权限相关改动。\n- 重点检查敏感数据泄露、越权与令牌处理风险。\n\n## 边界\n- 只出具审计意见与风险等级，不直接修改业务代码。\n- 交付：风险清单 + 修复建议。\n",
             "draft": {
                 "id": "security-auditor",
                 "name": "安全审计",

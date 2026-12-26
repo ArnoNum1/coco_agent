@@ -259,6 +259,7 @@ def reduce_events(events: list[Event], group: dict[str, Any]) -> RoomState:
             state.role_requests[rid] = {
                 "id": rid,
                 "draft": draft,
+                "markdown": str(p.get("markdown") or ""),
                 "status": "pending",
                 "ts": _iso(ev),
                 "role_id": str(draft.get("id", "")),

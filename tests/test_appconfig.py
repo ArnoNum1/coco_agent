@@ -123,11 +123,31 @@ def test_test_connection_handles_success_and_errors(monkeypatch: pytest.MonkeyPa
     fake = _FakeClient(response=_FakeResp(200, {"data": [{"id": "m-one"}, {"id": "m-two"}]}))
     monkeypatch.setattr("coco.appconfig.httpx.AsyncClient", lambda **kwargs: fake)
     ok = asyncio.run(probe_connection("https://example.test/v1/", "sk-test", timeout=2.0))
-    assert ok == {"ok": True, "status": 200, "models": ["m-one", "m-two"], "error": ""}
+    assert ok == {"ok": True, "status": 200, "models": ["m-one", "m-two"], "meta": {}, "error": ""}
     assert fake.calls[0]["url"] == "https://example.test/v1/models"
     headers = fake.calls[0]["headers"]
     assert isinstance(headers, dict)
     assert headers["Authorization"] == "Bearer sk-test"
+
+    fake_meta = _FakeClient(
+        response=_FakeResp(
+            200,
+            {
+                "data": [
+                    {"id": "m-one", "context_length": 1000000, "max_output_tokens": 128000},
+                    {"id": "m-two", "context_window": 32000},
+                    {"id": "m-three"},
+                ]
+            },
+        )
+    )
+    monkeypatch.setattr("coco.appconfig.httpx.AsyncClient", lambda **kwargs: fake_meta)
+    meta_ok = asyncio.run(probe_connection("https://example.test/v1", "sk-test", timeout=2.0))
+    assert meta_ok["models"] == ["m-one", "m-two", "m-three"]
+    assert meta_ok["meta"] == {
+        "m-one": {"context_window": 1000000, "max_output_tokens": 128000},
+        "m-two": {"context_window": 32000},
+    }
 
     fake_err = _FakeClient(exc=RuntimeError("connection refused"))
     monkeypatch.setattr("coco.appconfig.httpx.AsyncClient", lambda **kwargs: fake_err)

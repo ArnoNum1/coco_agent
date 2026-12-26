@@ -11,6 +11,7 @@ import {
   taskLabel,
 } from "./format";
 import { Avatar, Icon } from "./icons";
+import { MarkdownView } from "./markdown";
 
 const PERM_LABEL: Record<string, string> = { approval: "审批模式", full: "完全权限" };
 const PERM_DESC: Record<string, string> = {
@@ -390,6 +391,18 @@ function RoleProfile({
 
       <div className="todo-sec">
         <div className="todo-head">
+          <span className="th-l">岗位职责说明（Markdown）</span>
+          <span className="th-r mono">.coco/roles/{role.id}.md</span>
+        </div>
+        {(role.markdown || "").trim() ? (
+          <MarkdownView text={role.markdown} />
+        ) : (
+          <div className="todo-note" style={{ marginTop: 0 }}>还没有职责说明，点下方「编辑岗位卡」或让 coco 补写。</div>
+        )}
+      </div>
+
+      <div className="todo-sec">
+        <div className="todo-head">
           <span className="th-l">实例记录</span>
           <span className="th-r">{instances.length} 个</span>
         </div>
@@ -415,7 +428,7 @@ function RoleProfile({
         <button className="btn primary" type="button" onClick={onEdit}>
           <Icon name="edit" size={13} />编辑岗位卡
         </button>
-        <span className="tiny mono">.coco/roles/{role.id}.yaml</span>
+        <span className="tiny mono">.coco/roles/{role.id}.yaml · .md</span>
       </div>
     </div>
   );

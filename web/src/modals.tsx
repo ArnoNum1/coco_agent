@@ -132,6 +132,7 @@ export function RoleEditorModal({
   const [summary, setSummary] = useState(initial ? initial.summary : "");
   const [persona, setPersona] = useState(initial ? initial.persona : "");
   const [instructions, setInstructions] = useState(initial ? initial.instructions : "");
+  const [markdown, setMarkdown] = useState(initial ? (initial.markdown || "") : "");
   const [model, setModel] = useState(initial ? initial.model : "default");
   const [permission, setPermission] = useState<"approval" | "full">(initial ? initial.permission_mode : "approval");
   const [maxConc, setMaxConc] = useState(String(initial ? initial.max_concurrent : 1));
@@ -166,6 +167,7 @@ export function RoleEditorModal({
         summary: summary.trim(),
         persona: persona.trim(),
         instructions: instructions.trim(),
+        markdown,
         model: model.trim() || "default",
         tools,
         permission_mode: permission,
@@ -249,6 +251,18 @@ export function RoleEditorModal({
               onChange={(e) => setInstructions(e.target.value)}
               placeholder="职责边界、交付要求、什么时候问 coco…"
             />
+          </div>
+          <div className="field">
+            <label htmlFor="role-md">岗位职责说明（Markdown）</label>
+            <textarea
+              id="role-md"
+              className="input mono"
+              rows={6}
+              value={markdown}
+              onChange={(e) => setMarkdown(e.target.value)}
+              placeholder={"# 岗位职责\n\n## 职责\n- ...\n\n## 边界\n- ..."}
+            />
+            <div className="hint">保存在 .coco/roles/&lt;岗位卡 ID&gt;.md；coco 与实例都会看到这份职责说明。</div>
           </div>
           <div className="form-grid three">
             <div className="field">
@@ -344,6 +358,7 @@ function ProviderForm({
   const [name, setName] = useState(provider ? provider.name : "");
   const [baseUrl, setBaseUrl] = useState(provider ? provider.base_url : "");
   const [apiKey, setApiKey] = useState("");
+  const [defaultContext, setDefaultContext] = useState("128000");
   const keyRef = useRef(1);
   const [models, setModels] = useState<DraftModel[]>(() => {
     if (provider && provider.models.length > 0) {
@@ -375,15 +390,16 @@ function ProviderForm({
       { key: keyRef.current++, id: "", display_name: "", context_window: "128000", max_output_tokens: "", enabled: true },
     ]);
   };
-  const addModelId = (mid: string) => {
+  const addModelId = (mid: string, meta?: { context_window?: number; max_output_tokens?: number }) => {
     setModels((prev) => {
       if (prev.some((m) => m.id.trim() === mid)) return prev;
+      const ctx = meta && meta.context_window && meta.context_window > 0 ? String(meta.context_window) : (defaultContext.trim() || "128000");
       const fresh: DraftModel = {
         key: keyRef.current++,
         id: mid,
         display_name: mid,
-        context_window: "128000",
-        max_output_tokens: "",
+        context_window: ctx,
+        max_output_tokens: meta && meta.max_output_tokens && meta.max_output_tokens > 0 ? String(meta.max_output_tokens) : "",
         enabled: true,
       };
       const emptyIdx = prev.findIndex((m) => !m.id.trim());
@@ -394,6 +410,37 @@ function ProviderForm({
       }
       return [...prev, fresh];
     });
+  };
+
+  const missingModelIds = testResult && testResult.ok
+    ? testResult.models.filter((mid) => !models.some((m) => m.id.trim() === mid))
+    : [];
+
+  const addAllModels = () => {
+    if (!testResult || !testResult.ok || testResult.models.length === 0) return;
+    const list = testResult.models;
+    const metaMap = testResult.meta || {};
+    setModels((prev) => {
+      const next = [...prev];
+      for (const mid of list) {
+        if (next.some((m) => m.id.trim() === mid)) continue;
+        const meta = metaMap[mid];
+        const ctx = meta && meta.context_window && meta.context_window > 0 ? String(meta.context_window) : (defaultContext.trim() || "128000");
+        const fresh: DraftModel = {
+          key: keyRef.current++,
+          id: mid,
+          display_name: mid,
+          context_window: ctx,
+          max_output_tokens: meta && meta.max_output_tokens && meta.max_output_tokens > 0 ? String(meta.max_output_tokens) : "",
+          enabled: true,
+        };
+        const emptyIdx = next.findIndex((m) => !m.id.trim());
+        if (emptyIdx >= 0) next[emptyIdx] = fresh;
+        else next.push(fresh);
+      }
+      return next;
+    });
+    onToast("已添加 " + missingModelIds.length + " 个模型，检查后点「保存服务商」生效");
   };
 
   const runTest = async () => {
@@ -519,6 +566,19 @@ function ProviderForm({
       </div>
       <div className="field">
         <label>模型列表</label>
+        <div className="bulkrow">
+          <label htmlFor="bulk-context">批量默认上下文窗口</label>
+          <input
+            id="bulk-context"
+            className="input"
+            type="number"
+            min={1}
+            value={defaultContext}
+            onChange={(e) => setDefaultContext(e.target.value)}
+            style={{ width: 130 }}
+          />
+          <span className="tiny">一键添加全部时使用；服务商返回了上下文信息则优先用返回值。</span>
+        </div>
         <div className="mrows">
           {models.map((m, idx) => (
             <div key={m.key} className="mrowedit">
@@ -581,14 +641,26 @@ function ProviderForm({
           {testResult.ok && testResult.models.length > 0 ? (
             <div className="testchips">
               {testResult.models.slice(0, 24).map((mid) => (
-                <button key={mid} className="testchip" type="button" onClick={() => addModelId(mid)} title="点击添加到模型列表">
+                <button
+                  key={mid}
+                  className="testchip"
+                  type="button"
+                  onClick={() => addModelId(mid, testResult.meta ? testResult.meta[mid] : undefined)}
+                  title="点击添加到模型列表"
+                >
                   <Icon name="plus" size={10} /><span className="mono">{mid}</span>
                 </button>
               ))}
             </div>
           ) : null}
           {testResult.ok && testResult.models.length > 0 ? (
-            <div className="tiny">点模型名可添加到上方列表（上下文窗口默认 128k，可再改）。</div>
+            <div className="bulkadd">
+              <button className="btn primary sm" type="button" onClick={addAllModels} disabled={missingModelIds.length === 0}>
+                <Icon name="plus" size={12} />
+                {missingModelIds.length > 0 ? "一键添加全部（" + missingModelIds.length + " 个）" : "全部模型已在列表中"}
+              </button>
+              <span className="tiny">点单个模型名可单独添加；上下文窗口默认用上方批量值，服务商返回了上下文信息则优先用返回值。</span>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -671,6 +743,43 @@ export function SettingsModal({
     }
   };
 
+  const addAllMissing = async (p: ProviderConfig, t: TestResult) => {
+    const existing = new Set(p.models.map((m) => m.id));
+    const missing = t.models.filter((mid) => !existing.has(mid));
+    if (missing.length === 0) {
+      onToast("这些模型已经全部在服务商里了");
+      return;
+    }
+    const metaMap = t.meta || {};
+    const added = missing.map((mid) => {
+      const meta = metaMap[mid];
+      const ctx = meta && meta.context_window && meta.context_window > 0 ? meta.context_window : 128000;
+      const out = meta && meta.max_output_tokens && meta.max_output_tokens > 0 ? meta.max_output_tokens : null;
+      return { id: mid, display_name: mid, context_window: ctx, max_output_tokens: out, enabled: true };
+    });
+    try {
+      const res = await api.saveProvider(p.id, {
+        name: p.name,
+        type: p.type,
+        base_url: p.base_url,
+        models: [
+          ...p.models.map((m) => ({
+            id: m.id,
+            display_name: m.display_name,
+            context_window: m.context_window,
+            max_output_tokens: m.max_output_tokens,
+            enabled: m.enabled,
+          })),
+          ...added,
+        ],
+      });
+      onChange(res);
+      onToast("已添加 " + added.length + " 个模型到「" + p.name + "」");
+    } catch (e) {
+      onToast("添加失败：" + errText(e));
+    }
+  };
+
   const removeProvider = async (p: ProviderConfig) => {
     if (!window.confirm("删除服务商「" + p.name + "」？它的本地 API Key 也会一并移除。")) return;
     try {
@@ -743,6 +852,9 @@ export function SettingsModal({
           ) : null}
           {settings.providers.map((p) => {
             const t = testMap[p.id];
+            const willAdd = t && t !== "loading" && t.ok
+              ? t.models.filter((mid) => !p.models.some((m) => m.id === mid)).length
+              : 0;
             return (
               <div key={p.id} className="provcard">
                 <div className="provhead">
@@ -794,6 +906,15 @@ export function SettingsModal({
                         {t.models.slice(0, 16).map((mid) => (
                           <span key={mid} className="testchip static mono">{mid}</span>
                         ))}
+                        {t.models.length > 16 ? <span className="tiny">…共 {t.models.length} 个</span> : null}
+                      </div>
+                    ) : null}
+                    {t.ok && t.models.length > 0 ? (
+                      <div className="bulkadd">
+                        <button className="btn primary sm" type="button" onClick={() => addAllMissing(p, t)} disabled={willAdd === 0}>
+                          <Icon name="plus" size={12} />{willAdd > 0 ? "一键添加全部（" + willAdd + " 个）" : "全部模型已添加"}
+                        </button>
+                        <span className="tiny">直接保存到服务商（已存在的模型不重复加；返回带上下文信息时优先采用，否则默认 128000，可点编辑改）。</span>
                       </div>
                     ) : null}
                   </div>

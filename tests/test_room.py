@@ -20,6 +20,7 @@ def test_demo_scenario_snapshot() -> None:
     assert req["status"] == "pending"
     assert req["mode"] == "create"
     assert req["draft"]["id"] == "security-auditor"
+    assert req["markdown"].startswith("# 安全审计")
     assert "安全审计" in req["draft"]["name"]
 
     assert {a["name"] for a in state.artifacts} == {

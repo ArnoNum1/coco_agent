@@ -164,8 +164,16 @@ class ModelRegistry:
         }
 
 
+def _positive_int(value: Any) -> int | None:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
 async def test_connection(base_url: str, api_key: str = "", timeout: float = 10.0) -> dict[str, Any]:
-    """Probe an OpenAI-compatible /models endpoint; returns model ids when available."""
+    """Probe an OpenAI-compatible /models endpoint; returns model ids and any context metadata."""
     url = base_url.rstrip("/") + "/models"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:
@@ -173,10 +181,29 @@ async def test_connection(base_url: str, api_key: str = "", timeout: float = 10.
             resp = await client.get(url, headers=headers)
         if resp.status_code >= 400:
             error = resp.text[:200].strip() or f"HTTP {resp.status_code}"
-            return {"ok": False, "status": resp.status_code, "models": [], "error": error}
+            return {"ok": False, "status": resp.status_code, "models": [], "meta": {}, "error": error}
         data = resp.json()
-        ids = [str(item.get("id")) for item in data.get("data", []) if isinstance(item, dict) and item.get("id")]
-        return {"ok": True, "status": resp.status_code, "models": ids[:80], "error": ""}
+        ids: list[str] = []
+        meta: dict[str, dict[str, int]] = {}
+        for item in data.get("data", []):
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            mid = str(item["id"])
+            ids.append(mid)
+            info: dict[str, int] = {}
+            for key in ("context_length", "context_window", "max_context_length", "max_model_len", "max_input_tokens", "input_token_limit"):
+                ctx = _positive_int(item.get(key))
+                if ctx:
+                    info["context_window"] = ctx
+                    break
+            for key in ("max_output_tokens", "max_completion_tokens", "output_token_limit", "max_tokens"):
+                out = _positive_int(item.get(key))
+                if out:
+                    info["max_output_tokens"] = out
+                    break
+            if info:
+                meta[mid] = info
+        return {"ok": True, "status": resp.status_code, "models": ids[:80], "meta": meta, "error": ""}
     except Exception as exc:  # noqa: BLE001
         error = (str(exc) or type(exc).__name__)[:200]
-        return {"ok": False, "status": 0, "models": [], "error": error}
+        return {"ok": False, "status": 0, "models": [], "meta": {}, "error": error}

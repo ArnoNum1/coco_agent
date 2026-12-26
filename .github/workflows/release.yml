@@ -48,7 +48,7 @@ jobs:
           $ver = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           $tmp = Join-Path $env:RUNNER_TEMP ("coco-exe-" + [guid]::NewGuid().ToString('N').Substring(0,8))
           New-Item -ItemType Directory -Path $tmp | Out-Null
-          Copy-Item "dist/coco-agent-v$ver-windows-x64.exe" (Join-Path $tmp "coco-agent.exe")
+          Copy-Item "dist/v$ver/coco-agent-v$ver-windows-x64.exe" (Join-Path $tmp "coco-agent.exe")
           $out = Join-Path $tmp "smoke.json"
           $p = Start-Process -FilePath (Join-Path $tmp "coco-agent.exe") -ArgumentList "--smoke-test", $out -Wait -PassThru
           if (Test-Path $out) { Get-Content $out }
@@ -62,12 +62,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: coco-agent-windows-x64
-          path: dist/coco-agent-v*-windows-x64.exe
+          path: dist/v*/coco-agent-v*-windows-x64.exe
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/coco-agent-v*-windows-x64.exe
+          files: dist/v*/coco-agent-v*-windows-x64.exe
           generate_release_notes: true
           fail_on_unmatched_files: true

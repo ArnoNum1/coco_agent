@@ -22,12 +22,16 @@ def _slug(value: str) -> str:
     return slug[:50] or "group"
 
 
-def _dump_yaml_atomic(path: Path, data: Any) -> None:
-    """Write YAML via a temp file + os.replace so concurrent readers never see partial content."""
+def _write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp-" + uuid4().hex[:8])
-    tmp.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
+
+
+def _dump_yaml_atomic(path: Path, data: Any) -> None:
+    """Write YAML via a temp file + os.replace so concurrent readers never see partial content."""
+    _write_text_atomic(path, yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
 
 
 class WorkspaceStore:
@@ -94,6 +98,23 @@ class WorkspaceStore:
             _dump_yaml_atomic(self.layout.roles_dir / f"{card.id}.yaml", card.model_dump(mode="json"))
             return card
 
+    def role_markdown_path(self, role_id: str) -> Path:
+        return self.layout.roles_dir / f"{role_id}.md"
+
+    def read_role_markdown(self, role_id: str) -> str:
+        with self._lock:
+            path = self.role_markdown_path(role_id)
+            if not path.exists():
+                return ""
+            try:
+                return path.read_text(encoding="utf-8")
+            except OSError:
+                return ""
+
+    def save_role_markdown(self, role_id: str, markdown: str) -> None:
+        with self._lock:
+            _write_text_atomic(self.role_markdown_path(role_id), markdown)
+
     def add_role_to_group(self, group_id: str, role_id: str) -> GroupConfig:
         with self._lock:
             group = self.get_group(group_id)
@@ -115,10 +136,12 @@ class WorkspaceStore:
         Never includes groups, memory, todo lists, chat history, runs or artifacts.
         """
         cards = self.list_roles()
+        markdowns = {card.id: self.read_role_markdown(card.id) for card in cards}
         return {
             "version": 1,
             "roles": [card.model_dump(mode="json") for card in cards],
             "relations": [{"role": card.id, "reports_to": "coco"} for card in cards],
+            "markdowns": {rid: text for rid, text in markdowns.items() if text},
         }
 
     def import_org(self, doc: Any) -> list[RoleCard]:
@@ -128,4 +151,9 @@ class WorkspaceStore:
         cards = [RoleCard.model_validate(item) for item in raw_roles]
         for card in cards:
             self.save_role(card)
+        markdowns = doc.get("markdowns") if isinstance(doc, dict) else None
+        if isinstance(markdowns, dict):
+            for rid, text in markdowns.items():
+                if isinstance(text, str) and text.strip():
+                    self.save_role_markdown(str(rid), text)
         return cards

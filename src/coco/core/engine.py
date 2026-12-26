@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from coco.appconfig import ModelRegistry, ResolvedModel
 from coco.core import archive
 from coco.core.config import GroupConfig, PermissionMode, RoleCard
-from coco.core.demo import build_demo_events, demo_group, demo_roles
+from coco.core.demo import build_demo_events, demo_group, demo_role_markdowns, demo_roles
 from coco.core.domaintools import DOMAIN_TOOLS, domain_tool_specs
 from coco.core.events import Event, EventType, wakes_coco
 from coco.core.ledger import EventLedger
@@ -65,9 +65,11 @@ class RoomEngine:
         self.memory_path: Path | None = None
         self.coco_chunks: list[dict[str, Any]] = []
         self.coco_compressed_upto = 0
+        self._demo_markdowns: dict[str, str] = {}
         if demo:
             self.group = demo_group()
             self.roles: dict[str, RoleCard] = demo_roles()
+            self._demo_markdowns = demo_role_markdowns()
             self.events: list[Event] = build_demo_events()
             self.ledger = EventLedger(None, self.group.id)
         else:
@@ -88,6 +90,7 @@ class RoomEngine:
         self._started = False
         self._closed = False
         self._coco_running = False
+        self._coco_text_emitted = False
         self._approval_waiters: dict[str, tuple[str, asyncio.Future[bool]]] = {}
         self._answer_waiters: dict[str, asyncio.Future[str]] = {}
         self._instance_tasks: dict[str, asyncio.Task[None]] = {}
@@ -161,12 +164,29 @@ class RoomEngine:
             if path.exists():
                 self._worktrees[inst.id] = WorktreeInfo(path=path, branch=inst.branch, rel_path=inst.worktree)
 
+    def _get_role_markdown(self, role_id: str) -> str:
+        if self.demo:
+            return self._demo_markdowns.get(role_id, "")
+        if self.store is not None:
+            return self.store.read_role_markdown(role_id)
+        return ""
+
+    def set_role_markdown(self, role_id: str, markdown: str) -> None:
+        if self.demo:
+            self._demo_markdowns[role_id] = markdown
+        elif self.store is not None:
+            self.store.save_role_markdown(role_id, markdown)
+
     def roles_payload(self) -> list[dict[str, Any]]:
-        return [
-            self.roles[rid].model_dump(mode="json")
-            for rid in self.group.role_cards
-            if rid in self.roles
-        ]
+        rows: list[dict[str, Any]] = []
+        for rid in self.group.role_cards:
+            card = self.roles.get(rid)
+            if card is None:
+                continue
+            row = card.model_dump(mode="json")
+            row["markdown"] = self._get_role_markdown(card.id)
+            rows.append(row)
+        return rows
 
     def snapshot(self) -> dict[str, Any]:
         snap = self.state.to_dict(self.roles_payload())
@@ -255,6 +275,9 @@ class RoomEngine:
             return True
         draft = dict(req.get("draft") or {})
         mode = str(req.get("mode") or "create")
+        markdown = str(req.get("markdown") or "")
+        if overrides and isinstance(overrides.get("markdown"), str):
+            markdown = str(overrides["markdown"])
         for key in ("permission_mode", "model", "max_concurrent", "name"):
             if overrides and overrides.get(key) not in (None, ""):
                 draft[key] = overrides[key]
@@ -268,6 +291,7 @@ class RoomEngine:
         self.roles[card.id] = card
         if self.store is not None:
             self.store.save_role(card)
+        self.set_role_markdown(card.id, markdown)
         if card.id not in self.group.role_cards:
             self.group.role_cards.append(card.id)
         if self.store is not None:
@@ -410,6 +434,17 @@ class RoomEngine:
             self.coco_compressed_upto = int(chunk_msgs[-1]["seq"])
             self._save_coco_memory()
 
+    def _available_models_text(self) -> str:
+        lines: list[str] = []
+        default_id = self.models.config.default_model
+        for provider in self.models.config.providers:
+            for model in provider.models:
+                if not model.enabled:
+                    continue
+                tag = "（默认）" if model.id == default_id else ""
+                lines.append(f"- {model.id} | 上下文窗口 {model.context_window}{tag}")
+        return "\n".join(lines) or "（暂无已启用模型）"
+
     def _build_coco_messages(self) -> list[dict[str, str]]:
         hot = self._coco_hot_messages()
         role_lines: list[str] = []
@@ -440,6 +475,7 @@ class RoomEngine:
                 COCO_SYSTEM_PROMPT.strip(),
                 f"## 群信息\n群名：{self.group.name}\n群公告/目标：{self.group.goal or '（空）'}",
                 f"## 群状态简报\n{self.state.state_brief or '（空）'}",
+                "## 可用模型（id | 上下文窗口 | 是否默认；岗位卡 model 可填这些 id 或 default）\n" + self._available_models_text(),
                 "## 团队岗位卡（id | 岗位名 | 并发上限 | 权限 | 简介）\n" + ("\n".join(role_lines) or "（暂无）"),
                 "## 正在工作的实例（id | 显示名 | 状态 | 任务 | 待办 | worktree）\n" + ("\n".join(inst_lines) or "（无）"),
                 "## 已保留改动的 worktree（可让评审等新实例通过 spawn_instance 的 worktree 参数复用）\n" + ("\n".join(kept_lines) or "（无）"),
@@ -457,6 +493,7 @@ class RoomEngine:
         if self.demo or self._closed or self._coco_running:
             return
         self._coco_running = True
+        self._coco_text_emitted = False
         try:
             model = self.models.resolve(self.group.coco_model or "default")
             if model is None:
@@ -476,8 +513,9 @@ class RoomEngine:
             for _ in range(4):
                 reply = await chat(model, messages, COCO_TOOL_SPECS)
                 if not reply.tool_calls:
-                    if reply.content.strip():
+                    if reply.content.strip() and not self._coco_text_emitted:
                         await self._emit(EventType.COCO_MESSAGE, "coco", {"text": reply.content.strip()}, notify=False)
+                        self._coco_text_emitted = True
                     break
                 messages.append(
                     {
@@ -596,7 +634,14 @@ class RoomEngine:
             if not text:
                 return "缺少 text"
             to = str(args.get("to", "")).strip()
+            if self._coco_text_emitted:
+                if to and to in self._answer_waiters:
+                    fut = self._answer_waiters[to]
+                    if not fut.done():
+                        fut.set_result(text)
+                return "本轮审视已经发过一条群消息，这条没有再次发送。"
             await self._emit(EventType.COCO_MESSAGE, "coco", {"text": text, "to": to}, notify=False)
+            self._coco_text_emitted = True
             if to and to in self._answer_waiters:
                 fut = self._answer_waiters[to]
                 if not fut.done():
@@ -647,7 +692,19 @@ class RoomEngine:
                 card = RoleCard.model_validate(draft)
             except ValidationError as exc:
                 return f"岗位卡草稿不合法：{exc.errors()[0].get('msg', 'invalid')}"
-            if mode == "update" and existing is not None and card == existing:
+            if mode == "create" or args.get("model") not in (None, ""):
+                if card.model and card.model != "default" and self.models.resolve(card.model) is None:
+                    available_models = ", ".join(
+                        m.id for p in self.models.config.providers for m in p.models if m.enabled
+                    ) or "（暂无）"
+                    return f"岗位卡模型不可用：{card.model}（可选：default 或 {available_models}）"
+            raw_markdown = args.get("markdown")
+            existing_markdown = self._get_role_markdown(raw_id) if existing is not None else ""
+            if isinstance(raw_markdown, str):
+                markdown = raw_markdown
+            else:
+                markdown = existing_markdown if mode == "update" else ""
+            if mode == "update" and existing is not None and card == existing and markdown == existing_markdown:
                 return "提案与现有岗位卡完全相同，无需修改。"
             for pending in self.state.role_requests.values():
                 if pending.get("status") == "pending" and (pending.get("draft") or {}).get("id") == card.id:
@@ -664,6 +721,7 @@ class RoomEngine:
                 {
                     "id": rid,
                     "draft": card.model_dump(mode="json"),
+                    "markdown": markdown,
                     "mode": mode,
                     "reason": str(args.get("reason") or default_reason),
                 },
@@ -1113,7 +1171,7 @@ class RoomEngine:
                 return
             worktree = self._worktrees.get(instance_id)
             messages: list[dict[str, Any]] = [
-                {"role": "system", "content": worker_system_prompt(role, self.group.name)},
+                {"role": "system", "content": worker_system_prompt(role, self.group.name, self._get_role_markdown(role.id))},
                 {"role": "user", "content": self._birth_package(role, task, worktree)},
             ]
             tools = list(WORKER_COLLAB_TOOL_SPECS) + domain_tool_specs(role.tools)

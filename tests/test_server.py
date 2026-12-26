@@ -56,6 +56,7 @@ def test_demo_workspace_snapshot_and_static(tmp_path: Path) -> None:
         assert snap["role_requests"][0]["status"] == "pending"
         assert len(snap["artifacts"]) == 3
         assert len(snap["tasks"]) == 4
+        assert all(r.get("markdown") for r in snap["roles"])
 
         assert client.get("/api/groups/missing/snapshot").status_code == 404
         res = client.post("/api/groups", json={"name": "x"})
@@ -222,6 +223,7 @@ def test_roles_groups_and_real_workspace(tmp_path: Path) -> None:
             "tools": ["read", "write"],
             "permission_mode": "approval",
             "max_concurrent": 2,
+            "markdown": "# 开发者\n\n## 职责\n- 写代码并补测试\n",
         }
         res = client.put("/api/roles/developer", json=role)
         assert res.status_code == 200, res.text
@@ -230,11 +232,16 @@ def test_roles_groups_and_real_workspace(tmp_path: Path) -> None:
         assert [r["id"] for r in snap2["roles"]] == ["developer"]
         assert snap2["group"]["role_cards"] == ["developer"]
         assert (root / ".coco" / "roles" / "developer.yaml").exists()
+        assert (root / ".coco" / "roles" / "developer.md").exists()
+        assert snap2["roles"][0]["markdown"].startswith("# 开发者")
 
         role["max_concurrent"] = 3
+        role["markdown"] = "# 开发者\n\n- 更新后的职责\n"
         res2 = client.put("/api/roles/developer", json=role)
         assert res2.status_code == 200
         assert res2.json()["max_concurrent"] == 3
+        snap3 = client.get("/api/groups/" + gid + "/snapshot").json()
+        assert "更新后的职责" in snap3["roles"][0]["markdown"]
 
         bad = client.put("/api/roles/Bad Id", json={"group_id": gid, "name": "x"})
         assert bad.status_code == 400

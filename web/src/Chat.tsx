@@ -82,6 +82,7 @@ function RoleRequestCard({
   const [permission, setPermission] = useState<PermissionMode>(draft.permission_mode === "full" ? "full" : "approval");
   const [model, setModel] = useState(draft.model || "default");
   const [maxConc, setMaxConc] = useState(String(draft.max_concurrent || 1));
+  const [markdown, setMarkdown] = useState(request && typeof request.markdown === "string" ? request.markdown : "");
 
   const approve = () => {
     if (!request) return;
@@ -97,6 +98,7 @@ function RoleRequestCard({
       model: model.trim() || "default",
       max_concurrent: clamped,
       name: cleanName,
+      markdown,
     });
   };
 
@@ -166,6 +168,17 @@ function RoleRequestCard({
               />
             </div>
           </div>
+          <div className="rc-md-field">
+            <label htmlFor={"rc-md-" + request.id}>岗位职责说明（Markdown，coco 起草，可修改）</label>
+            <textarea
+              id={"rc-md-" + request.id}
+              className="input mono"
+              rows={5}
+              value={markdown}
+              onChange={(e) => setMarkdown(e.target.value)}
+              placeholder={"# 岗位职责\n\n## 职责\n- ...\n\n## 边界\n- ..."}
+            />
+          </div>
           <div className="card-actions">
             <button className="btn primary sm" type="button" onClick={approve}>
               <Icon name="check" size={12} />{isUpdate ? "确认修改" : "确认创建"}
@@ -173,7 +186,7 @@ function RoleRequestCard({
             <button className="btn ghost sm" type="button" onClick={() => request && onResolve(request.id, "rejected")}>
               <Icon name="x" size={12} />拒绝
             </button>
-            <span className="tiny">{isUpdate ? "权限模式、模型、并发上限由你最终确认；确认后覆盖现有岗位卡设定。" : "权限模式、模型、并发上限由你最终确认；创建后长期留在群里。"}</span>
+            <span className="tiny">{isUpdate ? "权限模式、模型、并发上限与职责 Markdown 由你最终确认；确认后覆盖现有岗位卡设定。" : "权限模式、模型、并发上限与职责 Markdown 由你最终确认；创建后长期留在群里。"}</span>
           </div>
         </>
       ) : (

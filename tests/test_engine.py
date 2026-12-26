@@ -770,3 +770,109 @@ def test_coco_appraisal_uses_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         await asyncio.gather(*pending, return_exceptions=True)
 
     asyncio.run(scenario())
+
+
+def test_coco_single_text_message_per_appraisal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> None:
+        engine = _engine(tmp_path, configured=True)
+        script = [
+            LLMReply(
+                content="",
+                tool_calls=[
+                    {"id": "c1", "name": "send_message", "arguments": {"text": "第一条说明"}},
+                    {"id": "c2", "name": "send_message", "arguments": {"text": "第二条不应发出"}},
+                ],
+            ),
+            LLMReply(content="总结复述不应发出", tool_calls=[]),
+        ]
+
+        async def fake_chat(model: object, messages: object, tools: object = None, **kwargs: object) -> LLMReply:
+            del model, messages, tools, kwargs
+            return script.pop(0)
+
+        monkeypatch.setattr("coco.core.engine.chat", fake_chat)
+        await engine._emit(EventType.USER_MESSAGE, "owner", {"text": "hi"}, notify=False)
+        await engine.run_coco_appraisal()
+        coco_msgs = [m["text"] for m in engine.state.messages if m["kind"] == "coco"]
+        assert coco_msgs == ["第一条说明"]
+
+        script.append(LLMReply(content="下一次审视的新回复", tool_calls=[]))
+        await engine._emit(EventType.USER_MESSAGE, "owner", {"text": "again"}, notify=False)
+        await engine.run_coco_appraisal()
+        coco_msgs = [m["text"] for m in engine.state.messages if m["kind"] == "coco"]
+        assert coco_msgs == ["第一条说明", "下一次审视的新回复"]
+
+    asyncio.run(scenario())
+
+
+def test_coco_role_model_validation_and_markdown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> None:
+        engine = _engine(tmp_path, configured=True)
+        system = engine._build_coco_messages()[0]["content"]
+        assert "## 可用模型" in system and "m-one" in system
+
+        bad = await engine._exec_coco_tool(
+            "propose_role_card", {"id": "analyst", "name": "分析师", "model": "nope"}
+        )
+        assert "模型不可用" in bad and "m-one" in bad
+
+        md = "# 分析师\n\n## 职责\n- 分析需求并给出证据\n"
+        res = await engine._exec_coco_tool(
+            "propose_role_card",
+            {
+                "id": "analyst",
+                "name": "分析师",
+                "summary": "分析",
+                "model": "m-one",
+                "markdown": md,
+                "reason": "需要分析",
+            },
+        )
+        assert "新建岗位卡确认" in res
+        req = next(r for r in engine.state.role_requests.values() if r["status"] == "pending")
+        assert req["draft"]["model"] == "m-one"
+        assert req["markdown"] == md
+        assert (
+            await engine.resolve_role_card_request(
+                req["id"], "approved", {"markdown": "# 分析师\n\n- 用户确认后的职责\n"}
+            )
+            is True
+        )
+        assert engine.roles["analyst"].model == "m-one"
+        saved_md = WorkspaceStore(engine.workspace_root).read_role_markdown("analyst")
+        assert "用户确认后的职责" in saved_md
+        snap_role = next(r for r in engine.snapshot()["roles"] if r["id"] == "analyst")
+        assert "用户确认后的职责" in snap_role["markdown"]
+
+        upd = await engine._exec_coco_tool("propose_role_card", {"id": "analyst", "max_concurrent": 2})
+        assert "修改岗位卡确认" in upd
+        req2 = next(r for r in engine.state.role_requests.values() if r["status"] == "pending")
+        assert req2["markdown"] == saved_md
+        assert await engine.resolve_role_card_request(req2["id"], "approved") is True
+        stored = WorkspaceStore(engine.workspace_root)
+        stored_role = stored.get_role("analyst")
+        assert stored_role is not None and stored_role.max_concurrent == 2
+        assert "用户确认后的职责" in stored.read_role_markdown("analyst")
+
+        captured_system: list[str] = []
+
+        async def fake_chat(
+            model: object, messages: list[dict[str, object]], tools: object = None, **kwargs: object
+        ) -> LLMReply:
+            del model, tools, kwargs
+            captured_system.append(str(messages[0]["content"]))
+            return LLMReply(
+                content="",
+                tool_calls=[{"id": "r1", "name": "post_report", "arguments": {"summary": "done"}}],
+            )
+
+        monkeypatch.setattr("coco.core.engine.chat", fake_chat)
+        iid, err = await engine._spawn_instance("analyst", "分析一下")
+        assert iid is not None and err == ""
+        worker = engine._instance_tasks[iid]
+        await asyncio.wait_for(worker, timeout=3)
+        assert captured_system
+        assert "## 岗位职责说明（Markdown）" in captured_system[0]
+        assert "用户确认后的职责" in captured_system[0]
+
+    asyncio.run(scenario())
