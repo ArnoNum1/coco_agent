@@ -6,10 +6,18 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from coco.core.events import Event, EventType
+from coco.core.permissions import ApprovalOutcome, normalize_approval_decision, preset_key_for
+from coco.core.team import task_view
 
 
 def _iso(event: Event) -> str:
     return event.ts.isoformat()
+
+
+def _task_sort_key(task_id: str) -> tuple[int, str]:
+    if task_id.startswith("task-") and task_id[5:].isdigit():
+        return (int(task_id[5:]), task_id)
+    return (0, task_id)
 
 
 @dataclass
@@ -59,6 +67,14 @@ class RoomState:
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     state_brief: str = ""
     group_todos: list[dict[str, Any]] = field(default_factory=list)
+    team_tasks: dict[str, dict[str, Any]] = field(default_factory=dict)
+    plan_mode: bool = False
+    plan_requests: dict[str, dict[str, Any]] = field(default_factory=dict)
+    approval_policy: str = "ask"
+    permission_preset: str = "workspace-write"
+    sandbox_mode: str = "workspace-write"
+    team_enabled: bool = True
+    context_snapshot: dict[str, Any] = field(default_factory=dict)
 
     def instance_name(self, instance_id: str) -> str:
         inst = self.instances.get(instance_id)
@@ -97,6 +113,15 @@ class RoomState:
             )
         return rows
 
+    def team_task_views(self) -> list[dict[str, Any]]:
+        active_ids = [
+            tid for tid, task in self.team_tasks.items() if task.get("status") != "deleted"
+        ]
+        return [
+            task_view(self.team_tasks[tid], self.team_tasks)
+            for tid in sorted(active_ids, key=_task_sort_key)
+        ]
+
     def to_dict(self, roles: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         return {
             "group": self.group,
@@ -107,13 +132,26 @@ class RoomState:
             "artifacts": self.artifacts,
             "state_brief": self.state_brief,
             "tasks": self.tasks(),
+            "team_tasks": self.team_task_views(),
+            "team_enabled": self.team_enabled,
+            "plan_mode": self.plan_mode,
+            "plan_requests": list(self.plan_requests.values()),
+            "approval_policy": self.approval_policy,
+            "permission_preset": preset_key_for(self.sandbox_mode, self.approval_policy),
+            "sandbox_mode": self.sandbox_mode,
+            "context_snapshot": self.context_snapshot,
             "working": [inst.id for inst in self.instances.values() if inst.working],
             "roles": roles or [],
         }
 
 
 def reduce_events(events: list[Event], group: dict[str, Any]) -> RoomState:
-    state = RoomState(group=group)
+    state = RoomState(
+        group=group,
+        approval_policy=str(group.get("approval_policy") or "ask"),
+        sandbox_mode=str(group.get("sandbox_mode") or "workspace-write"),
+        team_enabled=bool(group.get("team_enabled", True)),
+    )
     for ev in events:
         p = ev.payload
         t = ev.type
@@ -235,6 +273,8 @@ def reduce_events(events: list[Event], group: dict[str, Any]) -> RoomState:
                 "action": str(p.get("action", "")),
                 "detail": str(p.get("detail", "")),
                 "status": "pending",
+                "outcome": None,
+                "call_id": str(p.get("call_id", "")),
                 "ts": _iso(ev),
             }
             state.messages.append(
@@ -252,7 +292,19 @@ def reduce_events(events: list[Event], group: dict[str, Any]) -> RoomState:
         elif t is EventType.APPROVAL_RESOLVED:
             aid = str(p.get("id", ""))
             if aid in state.approvals:
-                state.approvals[aid]["status"] = str(p.get("decision", "approved"))
+                raw_decision = str(p.get("decision", "approved"))
+                if p.get("outcome"):
+                    try:
+                        outcome = ApprovalOutcome(str(p["outcome"]))
+                    except ValueError:
+                        outcome, _ = normalize_approval_decision(raw_decision)
+                else:
+                    outcome, _ = normalize_approval_decision(raw_decision)
+                _, legacy = normalize_approval_decision(
+                    raw_decision if raw_decision in {"approved", "rejected"} else outcome.value
+                )
+                state.approvals[aid]["status"] = p.get("legacy_status") or legacy
+                state.approvals[aid]["outcome"] = outcome.value
         elif t is EventType.ROLE_CARD_REQUESTED:
             rid = str(p.get("id", ev.id))
             draft = p.get("draft") or {}
@@ -296,4 +348,68 @@ def reduce_events(events: list[Event], group: dict[str, Any]) -> RoomState:
                 for idx, item in enumerate(p.get("items") or [])
                 if isinstance(item, dict)
             ]
+        elif t is EventType.TEAM_TASK:
+            task = p.get("task")
+            if isinstance(task, dict) and task.get("id"):
+                tid = str(task["id"])
+                current = state.team_tasks.get(tid)
+                if current is None or int(task.get("revision", 0)) >= int(current.get("revision", 0)):
+                    state.team_tasks[tid] = dict(task)
+        elif t is EventType.AGENT_MESSAGE:
+            iid = str(p.get("instance_id") or ev.actor)
+            inst = state.instances.get(iid)
+            state.messages.append(
+                {
+                    "id": ev.id,
+                    "seq": ev.seq,
+                    "ts": _iso(ev),
+                    "kind": "agent_message",
+                    "actor": iid,
+                    "actor_name": str(p.get("display_name") or (inst.display_name if inst else iid)),
+                    "to": str(p.get("to", "")),
+                    "text": str(p.get("text", "")),
+                }
+            )
+        elif t is EventType.PLAN_MODE:
+            state.plan_mode = bool(p.get("active", False))
+        elif t is EventType.PLAN_REQUESTED:
+            pid = str(p.get("id", ev.id))
+            plan_text = str(p.get("plan", ""))
+            state.plan_requests[pid] = {
+                "id": pid,
+                "plan": plan_text,
+                "status": "pending",
+                "feedback": "",
+                "ts": _iso(ev),
+            }
+            state.messages.append(
+                {
+                    "id": ev.id,
+                    "seq": ev.seq,
+                    "ts": _iso(ev),
+                    "kind": "plan_request",
+                    "actor": "coco",
+                    "actor_name": "coco",
+                    "request_id": pid,
+                    "text": str(p.get("reason") or "coco 提交了执行计划，等待你批准。"),
+                }
+            )
+        elif t is EventType.PLAN_RESOLVED:
+            pid = str(p.get("id", ""))
+            if pid in state.plan_requests:
+                state.plan_requests[pid]["status"] = str(p.get("decision", "approved"))
+                state.plan_requests[pid]["feedback"] = str(p.get("feedback", ""))
+        elif t is EventType.APPROVAL_POLICY:
+            state.approval_policy = str(p.get("policy") or state.approval_policy)
+        elif t is EventType.PERMISSION_PRESET:
+            if p.get("preset"):
+                state.permission_preset = str(p["preset"])
+            if p.get("sandbox_mode"):
+                state.sandbox_mode = str(p["sandbox_mode"])
+            if p.get("approval_policy"):
+                state.approval_policy = str(p["approval_policy"])
+        elif t is EventType.CONTEXT_SNAPSHOT:
+            snap = p.get("snapshot")
+            if isinstance(snap, dict):
+                state.context_snapshot = dict(snap)
     return state

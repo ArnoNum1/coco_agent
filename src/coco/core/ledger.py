@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-from coco.core.events import Event
+from coco.core.events import SCHEMA_VERSION, Event
 
 
 class EventLedger:
@@ -22,8 +23,17 @@ class EventLedger:
         events: list[Event] = []
         for line in self.path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
-            if line:
-                events.append(Event.model_validate_json(line))
+            if not line:
+                continue
+            try:
+                raw = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"事件账本损坏（无法解析 JSON）：{exc}") from exc
+            version = int(raw.get("schema_version", 1) or 1)
+            if version > SCHEMA_VERSION:
+                raise ValueError(f"事件账本格式版本过新：{version} > {SCHEMA_VERSION}")
+            raw["schema_version"] = SCHEMA_VERSION
+            events.append(Event.model_validate(raw))
         return events
 
     def append(self, event: Event) -> Event:

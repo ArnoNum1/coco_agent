@@ -64,7 +64,7 @@
 - M2：真实引擎（模型配置页 + provider、事件驱动 coco、岗位卡并发实例、权限模式、工具/worktree、todo 与汇报、`coco run`）。
 - M3：回放/报告、错误恢复、预算、文档、打包。
 
-## 9. 当前实现状态与差异说明（v0.2.0）
+## 9. 当前实现状态与差异说明（v0.4.0）
 
 > 本节只追加实现状态，不改写上面的规范；§1–§8 仍是对齐要求，原文标为「以后 / M3」的部分继续作为后续项。
 
@@ -79,13 +79,22 @@
   - 模型配置页：全局 OpenAI 兼容服务商（Base URL、API Key、测试连接）、模型 `context_window / max_output_tokens / enabled`、默认模型全局；**coco 模型可按群覆盖**（`GroupConfig.coco_model`，群信息里可改，REST `PUT /api/groups/{id}/settings`），岗位卡 `model` 可覆盖；Key 只存后端、界面掩码、不进岗位卡/账本、不随组织复制。
   - 实例 worktree 隔离（M2 的 worktree 项）：工作空间为 git 仓库根目录时，实例在 `.coco/worktrees/<group>/<instance>`（分支 `coco/<role>-<instance>`）中执行领域工具；有改动的 worktree 结束后保留并在运行详情显示分支/路径，无改动的自动清理；评审/返工可通过 `spawn_instance(worktree=原实例 id 或分支名)` 复用；非 git 仓库回退到工作空间根目录。
 - **v0.3.0 增量**：模型配置页测试连接后可「一键添加全部」服务商模型（优先使用 `/models` 返回的上下文元数据，否则用可改的批量默认上下文 128000；已存在模型跳过）；coco 系统上下文注入「可用模型」清单，`propose_role_card` 选择的 model 会校验（仅允许 default 或已启用模型），确认卡可改；每张岗位卡有独立职责 Markdown 文档 `.coco/roles/<role_id>.md`，coco 通过 `propose_role_card` 的 `markdown` 参数起草，确认卡可编辑，确认/更新/手动保存均落盘，岗位卡资料页渲染展示、实例系统提示包含该文档，组织导出/导入通过 `markdowns` 一并带走；同一次 coco 审视（一次被叫醒）最多发一条群文本消息——已通过 `send_message` 发过则丢弃后续总结文本与重复消息，只有没发过时才输出最终文本；本地 exe 构建产物按版本文件夹归档在 `dist/v<version>/coco-agent-v<version>-windows-x64.exe`（只放 exe），Release workflow 从对应版本目录上传。
-- **§7 界面**：三栏 Web UI、群头部工作中实例、运行详情 / 群信息（公告、群状态简报、coco 模型选择、岗位卡名册、群待办、群文件）、岗位卡资料与编辑、审批卡、新建/修改岗位卡确认卡、全局模型配置页、移动端堆叠；`docs/mockups/project-room.html` 保留为 v2 历史原型，实际界面在 `web/`。
+- **v0.4.0 增量（对齐 dsh `reference/deepseek-harness`）**：
+  - 模型配置：只写凭据存储 `$COCO_HOME/.credentials.yaml`（refs + 环境/项目 .env/主目录 .env 兜底 + `describe` 脱敏描述，`models.yaml` 只存凭据引用）；Provider 内置目录与显式四协议（`openai-completions / openai-responses / anthropic-messages / google-generative-ai`）；`discover_models` 支持 `data` 数组、`models` 映射与 Gemini 列表、多字段元数据别名、输入模态/推理等级；表单可搜索勾选探测列表 + 一键添加全部；服务商重试策略（normal/always、错误码、指数退避+抖动、Retry-After）；设置 revision 冲突 409；辅助模型（automatic/primary/指定模型 + 推理等级）；可搜索分组模型选择器（群信息、输入框、岗位卡编辑）与「当前不可用」提示；模型排序与「打开配置文件」。
+  - LLM 调用：`core/llm.py` 拆为 `prepare_call`（调用前校验输出上限/推理等级并冻结控制项）+ 多协议适配器 + 单次调用（失败/取消统一 `LLMError`，带 code/status/retry_after）；引擎在持久步骤边界重试，先写 `llm.retry` 再等待，再写 `llm.retry_started`，失败尝试写 `llm.attempt` 且不进入模型历史；每次请求写 `llm.request`（完整消息、路由/模型/上下文窗口/推理等级）。
+  - 会话日志与回放：事件 `schema_version=2`；新增 LLM/工具/任务板/计划/压缩/上下文/权限事件；`reduce_events` 投影出团队任务板、计划请求与模式、权限预设、审批 outcome、上下文快照；`core/replay.py` 可从 `llm.request` 重建模型可见消息并汇总重试/尝试/工具/压缩；旧账本缺省字段自动迁移，拒绝未来版本。
+  - 工具流水线与审批：`core/toolpipe.py` 提供 pre-execute（含只读沙箱前置拒绝）、审批门（闭合结果 fail-closed）、单调 guards、执行超时（工具声明 `timeout_ms`）、post-execute（重复调用提醒 3/5/8 次，排除/重置规则同 dsh）与内容 finalize；工具调用/结果/提醒均写日志。审批策略 `ask/never`、权限预设 `workspace-write`/`danger-full-access`/`custom`，岗位卡与群信息可选。
+  - 团队与协作：`core/team.py` 共享任务板（blockedBy 无环 DAG、revision CAS、owner、writeScopes 前缀与重叠警告、墓碑、256 上限）；coco/实例工具 `team_task_create/list/get/update`；实例间 `list_agents/send_message/wait_agent` 与 coco `interrupt_agent`；群设置可开关任务板。
+  - 压缩/计划/提醒/上下文：`compaction.start/summary/end` 事件带锁、`shadowed_seqs` 与摘要块（`coco_memory.json` 保留兼容缓存）；溢出先确定性裁剪超大工具输出并记 `compaction.prune`；`/compact` 手动压缩；`/plan` 与 `exit_plan_mode` + 计划审批卡（批准退出计划模式 / 继续规划带反馈）；实例 todo 过时提醒；每次 coco/实例审视按来源分节生成运行时上下文哈希快照（`context.snapshot`），变化才写。
+  - 前端：模型配置页新增内置目录、协议、凭据引用、只写密钥更换/清除/显示切换、模型输入模态/推理等级/排序、重试策略高级设置、可搜索勾选探测列表、辅助模型区与配置文件入口；可搜索分组 `ModelPicker` 接入输入框/群信息/岗位卡；聊天新增计划模式开关与计划确认卡、审批闭合结果显示；右栏新增共享任务板、权限预设、推理等级与任务板开关/待办提醒间隔。
+- **§7 界面**：三栏 Web UI、群头部工作中实例、运行详情 / 群信息（公告、群状态简报、coco 模型选择、岗位卡名册、群待办、群文件）、岗位卡资料与编辑、审批卡、计划确认卡、新建/修改岗位卡确认卡、全局模型配置页、移动端堆叠；`docs/mockups/project-room.html` 保留为 v2 历史原型，实际界面在 `web/`。
 - **§8 技术**：Python 3.11+ / FastAPI + WebSocket / Pydantic / 追加式事件账本；React + Vite + TS 构建到 `src/coco/web/dist`（作为当前源码打包输入，不按版本堆积）；运行时依赖包含 `httpx` 与 `websockets`（`uv export --no-dev` 已核对，纯运行环境可导入）；`WorkspaceStore` / `ModelRegistry` 使用可重入锁 + 临时文件原子替换写入，避免 HTTP 并发读写看到半截 YAML。
 - **Windows 桌面 exe（v0.2.0 新增交付形态，不改写上文规范）**：`src/coco/desktop.py` 为双击入口——独立 WebView2 窗口（pywebview，失败回退 Edge 应用窗口/默认浏览器）；默认工作空间为 **exe 所在目录**（首次自动 `init_workspace`，不可写时回退 `~/.coco/workspace`）；单实例（`.coco/desktop.json` + 健康探测，第二次双击复用已有服务）；关闭最后一个窗口自动停服务；`--smoke-test` 自检内置前端与资源。`server/app.py` 兼容 PyInstaller 冻结资源路径；`coco-agent.spec` + `scripts/build_exe.py` + `.github/workflows/release.yml` 在推送 `v*` tag 时自动测试、构建前端、打包并自检 exe，再发布到对应 GitHub Release（较大版本升级发版；仓库不提交二进制）。无头 CLI 仍通过 `uv run coco`，不再单独出 CLI exe。
 
 ### 9.2 与原文的落地差异
 
-- **数据目录**：按后续对齐决定，模型服务商配置改为**全局**存放在 `$COCO_HOME`（默认 `~/.coco`）的 `models.yaml` + `secrets.yaml`，不再放 `.coco/models.yaml`（避免 Key 随工作空间 / 组织复制）；工作空间 `.coco/` 下为 `workspace.yaml / roles/ / groups/ / runs/ / memory/ / worktrees/`。
+- **数据目录**：模型服务商配置为**全局**存放在 `$COCO_HOME`（默认 `~/.coco`）的 `models.yaml` + `.credentials.yaml`（凭据引用，`secrets.yaml` 仅作旧版兼容镜像），不再放 `.coco/models.yaml`；工作空间 `.coco/` 下为 `workspace.yaml / roles/ / groups/ / runs/ / memory/ / worktrees/`。
+- **dsh 对齐边界**：借鉴其成熟设计、契约、交互与测试方法，不迁移到 Cordis/TypeScript/Electron；官方模型列表后台自动刷新、跨进程配置热加载、会话 fork、图片多模态/omit 链与插件市场暂未移植。
 - **群待办来源**：有显式维护（`update_group_todo / update_task` → `task.updated`）时以显式条目为准；尚未维护时回退展示由实例任务派生的列表。
 - **组织架构复制**：`coco export-org / import-org` 带岗位卡设定、职责 Markdown（`markdowns`）与汇报关系（统一向 coco 汇报），不带群、记忆、todo、聊天、运行记录、产物。
 

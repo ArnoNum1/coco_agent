@@ -59,14 +59,8 @@ class Runtime:
     ) -> None:
         self.demo = demo
         self.debounce = debounce
-        if models is not None:
-            self.models = models
-        elif demo:
-            # Demo mode never reads or writes the user's real ~/.coco settings.
-            self.models = ModelRegistry(Path(tempfile.mkdtemp(prefix="coco-demo-")))
-        else:
-            self.models = ModelRegistry.load()
         self.store: WorkspaceStore | None = None
+        root: Path | None = None
         if not demo:
             root = Path(workspace_root or Path.cwd()).expanduser().resolve()
             self.store = WorkspaceStore(root)
@@ -74,6 +68,13 @@ class Runtime:
                 raise RuntimeError(
                     f"工作空间未初始化：{self.store.layout.coco_dir}（先在项目目录运行 `coco init`）"
                 )
+        if models is not None:
+            self.models = models
+        elif demo:
+            # Demo mode never reads or writes the user's real ~/.coco settings.
+            self.models = ModelRegistry(Path(tempfile.mkdtemp(prefix="coco-demo-")))
+        else:
+            self.models = ModelRegistry.load(project_root=root)
         self.engines: dict[str, RoomEngine] = {}
         self.manager = ConnectionManager()
 
@@ -165,14 +166,33 @@ class Runtime:
         coco_model = data.get("coco_model") if isinstance(data.get("coco_model"), str) else None
         if coco_model is not None:
             coco_model = coco_model.strip() or "default"
-            if coco_model != "default" and self.models.find_any_model(coco_model) is None:
+            if coco_model != "default" and self.models.find_entry(coco_model) is None:
                 raise ValueError(f"未知模型：{coco_model}")
-        await engine.update_group(goal=goal, coco_model=coco_model)
+        kwargs: dict[str, Any] = {"goal": goal, "coco_model": coco_model}
+        if "coco_reasoning_effort" in data and isinstance(data.get("coco_reasoning_effort"), str):
+            kwargs["coco_reasoning_effort"] = data["coco_reasoning_effort"]
+        if "approval_policy" in data and isinstance(data.get("approval_policy"), str):
+            kwargs["approval_policy"] = data["approval_policy"]
+        if "sandbox_mode" in data and isinstance(data.get("sandbox_mode"), str):
+            kwargs["sandbox_mode"] = data["sandbox_mode"]
+        if "team_enabled" in data and isinstance(data.get("team_enabled"), bool):
+            kwargs["team_enabled"] = data["team_enabled"]
+        if "todo_reminder_steps" in data and data.get("todo_reminder_steps") is not None:
+            try:
+                kwargs["todo_reminder_steps"] = int(data["todo_reminder_steps"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("todo_reminder_steps 必须是整数") from exc
+        await engine.update_group(**kwargs)
         return {
             "id": engine.group.id,
             "name": engine.group.name,
             "goal": engine.group.goal,
             "coco_model": engine.group.coco_model,
+            "coco_reasoning_effort": engine.group.coco_reasoning_effort,
+            "approval_policy": engine.group.approval_policy.value,
+            "sandbox_mode": engine.group.sandbox_mode.value,
+            "team_enabled": engine.group.team_enabled,
+            "todo_reminder_steps": engine.group.todo_reminder_steps,
         }
 
     async def upsert_role(self, role_id: str, data: dict[str, Any], group_id: str) -> RoleCard:
@@ -218,6 +238,22 @@ class Runtime:
                 ok = await engine.stop_instance(str(data.get("instance_id", "")))
                 if not ok:
                     await self.manager.send(ws, {"type": "error", "message": "这个实例不在运行中。"})
+            elif cmd == "resolve_plan":
+                ok = await engine.resolve_plan(
+                    str(data.get("request_id", "")),
+                    str(data.get("decision", "")),
+                    str(data.get("feedback", "")),
+                )
+                if not ok:
+                    await self.manager.send(ws, {"type": "error", "message": "这条计划审批已经处理过或不存在。"})
+            elif cmd == "set_plan_mode":
+                await engine.set_plan_mode(bool(data.get("active")), str(data.get("reason", "")))
+            elif cmd == "set_approval_policy":
+                await engine.set_approval_policy(str(data.get("policy", "")))
+            elif cmd == "set_permission_preset":
+                await engine.set_permission_preset(str(data.get("preset", "")))
+            elif cmd == "compact":
+                await engine.submit_user_message("/compact")
             else:
                 await self.manager.send(ws, {"type": "error", "message": f"未知命令：{cmd}"})
         except (ValidationError, ValueError, KeyError) as exc:

@@ -16,6 +16,7 @@ VISIBLE_TYPES = frozenset(
         EventType.COCO_MESSAGE,
         EventType.AGENT_REPORT,
         EventType.AGENT_QUESTION,
+        EventType.AGENT_MESSAGE,
         EventType.SYSTEM_NOTICE,
     }
 )

@@ -32,6 +32,29 @@ class EventType(StrEnum):
     GROUP_STATE_UPDATED = "group.state.updated"
     SYSTEM_NOTICE = "system.notice"
 
+    # ---- dsh-aligned runtime/session events (log-only, never wake coco) ----
+    LLM_REQUEST = "llm.request"
+    LLM_ATTEMPT = "llm.attempt"
+    LLM_RETRY = "llm.retry"
+    LLM_RETRY_STARTED = "llm.retry_started"
+    TOOL_CALL = "tool.call"
+    TOOL_RESULT = "tool.result"
+    TOOL_REMINDER = "tool.reminder"
+    CONTEXT_INJECTED = "context.injected"
+    CONTEXT_SNAPSHOT = "context.snapshot"
+    COMPACTION_START = "compaction.start"
+    COMPACTION_SUMMARY = "compaction.summary"
+    COMPACTION_END = "compaction.end"
+    COMPACTION_PRUNE = "compaction.prune"
+    TODO_REMINDER = "todo.reminder"
+    TEAM_TASK = "team.task"
+    AGENT_MESSAGE = "agent.message"
+    PLAN_MODE = "plan.mode"
+    PLAN_REQUESTED = "plan.requested"
+    PLAN_RESOLVED = "plan.resolved"
+    PERMISSION_PRESET = "permission.preset"
+    APPROVAL_POLICY = "approval.policy"
+
 
 COCO_TRIGGER_EVENTS: frozenset[EventType] = frozenset(
     {
@@ -47,11 +70,15 @@ def wakes_coco(event_type: EventType | str) -> bool:
     return EventType(event_type) in COCO_TRIGGER_EVENTS
 
 
+SCHEMA_VERSION = 2
+
+
 class Event(BaseModel):
     """Envelope stored in the append-only group ledger."""
 
     model_config = ConfigDict(extra="allow")
 
+    schema_version: int = SCHEMA_VERSION
     seq: int = Field(default=0, ge=0)
     id: str = Field(default_factory=lambda: uuid4().hex)
     ts: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -59,6 +86,7 @@ class Event(BaseModel):
     type: EventType
     actor: str = "system"
     payload: dict[str, Any] = Field(default_factory=dict)
+    source_event_seqs: list[int] = Field(default_factory=list)
 
     @property
     def triggers_coco(self) -> bool:

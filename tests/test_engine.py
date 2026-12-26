@@ -411,18 +411,25 @@ def test_coco_context_compaction_freezes_archive(tmp_path: Path) -> None:
         assert saved["chunks"][0]["message_ids"] == chunk["message_ids"]
 
         # originals are never lost: still in the ledger and searchable
-        assert len(engine.events) == 10
+        assert len(engine.events) == 13
+        event_types = [ev.type.value for ev in engine.events]
+        assert event_types.count("compaction.start") == 1
+        assert event_types.count("compaction.summary") == 1
+        assert event_types.count("compaction.end") == 1
+        summary_ev = next(ev for ev in engine.events if ev.type.value == "compaction.summary")
+        assert summary_ev.payload["shadowed_seqs"] == [1, 2, 3, 4, 5]
+        assert summary_ev.payload["lock_id"]
         from coco.core.archive import search_history
 
         hits = search_history(engine.events, "第 0 条")
         assert hits and hits[0]["id"]
         assert "第 0 条" in hits[0]["snippet"]
 
-        # memory survives restart
+        # memory survives restart (derived from compaction.summary events)
         reloaded = RoomEngine(engine.store, "default", engine.models)
         assert reloaded.coco_compressed_upto == 5
         assert len(reloaded.coco_chunks) == 1
-        assert len(reloaded.events) == 10
+        assert len(reloaded.events) == 13
 
     asyncio.run(scenario())
 

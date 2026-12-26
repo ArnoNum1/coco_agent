@@ -127,7 +127,12 @@ def test_model_settings_api_masks_keys(tmp_path: Path, monkeypatch: pytest.Monke
     models = _models(tmp_path)
     with TestClient(create_app(demo=True, models=models)) as client:
         initial = client.get("/api/settings/models").json()
-        assert initial == {"providers": [], "default_model": None, "configured": False}
+        assert initial["providers"] == []
+        assert initial["default_model"] is None
+        assert initial["default_provider"] is None
+        assert initial["configured"] is False
+        assert initial["revision"] == 0
+        assert initial["auxiliary"] == {}
 
         payload = {
             "name": "Example",

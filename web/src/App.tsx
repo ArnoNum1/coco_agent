@@ -3,11 +3,13 @@ import { api } from "./api";
 import { ChatPane } from "./Chat";
 import { errText } from "./format";
 import { ArtifactModal, NewGroupModal, RoleEditorModal, SettingsModal } from "./modals";
+import { allModelItems } from "./models";
 import { RightPanel } from "./RightPanel";
 import { Sidebar } from "./Sidebar";
 import type {
   Artifact,
   GroupSummary,
+  ModelCatalog,
   ModelSettings,
   RoleCard,
   RoleOverrides,
@@ -21,6 +23,7 @@ export default function App() {
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [settings, setSettings] = useState<ModelSettings | null>(null);
+  const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   const [wsState, setWsState] = useState<"connecting" | "open" | "closed">("connecting");
   const [toast, setToast] = useState<{ id: number; msg: string } | null>(null);
   const toastSeq = useRef(0);
@@ -59,6 +62,9 @@ export default function App() {
     api.models()
       .then((m) => { if (!cancelled) setSettings(m); })
       .catch(() => { /* settings modal retries on open */ });
+    api.modelsCatalog()
+      .then((c) => { if (!cancelled) setCatalog(c); })
+      .catch(() => { /* catalog is optional; UI has fallbacks */ });
     return () => { cancelled = true; };
   }, [showToast]);
 
@@ -142,15 +148,20 @@ export default function App() {
       .catch((e) => showToast("刷新群状态失败：" + errText(e)));
   }, [activeGroupId, showToast]);
 
-  const modelOptions = useMemo(() => {
-    if (!settings) return [];
-    return Array.from(new Set(settings.providers.flatMap((p) => p.models.filter((m) => m.enabled).map((m) => m.id))));
-  }, [settings]);
+  const modelItems = useMemo(() => allModelItems(settings), [settings]);
 
-  const saveGroupSettings = useCallback(async (data: { goal?: string; coco_model?: string }) => {
+  const saveGroupSettings = useCallback(async (data: {
+    goal?: string;
+    coco_model?: string;
+    coco_reasoning_effort?: string;
+    approval_policy?: string;
+    sandbox_mode?: string;
+    team_enabled?: boolean;
+    todo_reminder_steps?: number;
+  }) => {
     if (!activeGroupId) return;
     try {
-      await api.saveGroupSettings(activeGroupId, data);
+      await api.saveGroupSettings(activeGroupId, data as Record<string, unknown>);
       const [info, snap] = await Promise.all([api.workspace(), api.snapshot(activeGroupId)]);
       setWorkspace(info);
       setSnapshot(snap);
@@ -209,6 +220,7 @@ export default function App() {
         onOpenSettings={() => {
           setShowSettings(true);
           api.models().then(setSettings).catch(() => { /* keep current */ });
+          api.modelsCatalog().then(setCatalog).catch(() => { /* keep current */ });
         }}
       />
 
@@ -222,11 +234,17 @@ export default function App() {
             onResolveRole={(id, decision, overrides: RoleOverrides | undefined) => {
               sendCommand({ type: "resolve_role_card", request_id: id, decision, overrides });
             }}
+            onResolvePlan={(id, decision, feedback) => {
+              sendCommand({ type: "resolve_plan", request_id: id, decision, feedback: feedback || "" });
+            }}
             onOpenInstance={openInstance}
             onOpenArtifact={(a) => setArtifact(a)}
             onOpenInfo={openInfo}
             onOpenSettings={() => setShowSettings(true)}
             onToast={showToast}
+            models={modelItems}
+            onTogglePlanMode={() => { sendCommand({ type: "set_plan_mode", active: !snapshot.plan_mode }); }}
+            onChangeCocoModel={(value) => { saveGroupSettings({ coco_model: value, coco_reasoning_effort: "" }); }}
           />
           <RightPanel
             snapshot={snapshot}
@@ -239,7 +257,8 @@ export default function App() {
             onEditRole={(role) => setRoleEditor({ role })}
             onOpenArtifact={(a) => setArtifact(a)}
             onStopInstance={(id) => { sendCommand({ type: "stop_instance", instance_id: id }); }}
-            modelOptions={modelOptions}
+            models={modelItems}
+            catalog={catalog}
             onSaveGroupSettings={saveGroupSettings}
           />
         </>
@@ -288,6 +307,8 @@ export default function App() {
         <RoleEditorModal
           initial={roleEditor.role}
           groupId={snapshot.group.id}
+          models={modelItems}
+          catalog={catalog}
           onClose={() => setRoleEditor(null)}
           onSaved={() => { refreshSnapshot(); }}
           onToast={showToast}
@@ -297,6 +318,7 @@ export default function App() {
         <SettingsModal
           settings={settings}
           demo={workspace ? workspace.demo : false}
+          catalog={catalog}
           onClose={() => setShowSettings(false)}
           onChange={(next) => { setSettings(next); refreshSnapshot(); }}
           onToast={showToast}

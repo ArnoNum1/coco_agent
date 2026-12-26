@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Artifact, Instance, RoleCard, Snapshot } from "./types";
+import type { Artifact, Instance, ModelCatalog, RoleCard, Snapshot } from "./types";
 import {
   colorFor,
   fmtClock,
@@ -12,6 +12,14 @@ import {
 } from "./format";
 import { Avatar, Icon } from "./icons";
 import { MarkdownView } from "./markdown";
+import { ModelPicker } from "./ModelPicker";
+import type { ModelListItem } from "./models";
+import {
+  findModelItem,
+  modelValueForSave,
+  permissionPresets,
+  rolePermissionPreset,
+} from "./models";
 
 const PERM_LABEL: Record<string, string> = { approval: "审批模式", full: "完全权限" };
 const PERM_DESC: Record<string, string> = {
@@ -196,7 +204,8 @@ function GroupInfo({
   onOpenArtifact,
   onOpenInstance,
   onNewRole,
-  modelOptions,
+  models,
+  catalog,
   onSaveGroupSettings,
 }: {
   snapshot: Snapshot;
@@ -204,14 +213,48 @@ function GroupInfo({
   onOpenArtifact: (artifact: Artifact) => void;
   onOpenInstance: (id: string) => void;
   onNewRole: () => void;
-  modelOptions: string[];
-  onSaveGroupSettings: (data: { coco_model?: string; goal?: string }) => void;
+  models: ModelListItem[];
+  catalog: ModelCatalog | null;
+  onSaveGroupSettings: (data: {
+    coco_model?: string;
+    coco_reasoning_effort?: string;
+    goal?: string;
+    approval_policy?: string;
+    sandbox_mode?: string;
+    team_enabled?: boolean;
+    todo_reminder_steps?: number;
+  }) => void;
 }) {
   const roles = snapshot.roles;
   const [cocoModel, setCocoModel] = useState(snapshot.group.coco_model || "default");
+  const [cocoEffort, setCocoEffort] = useState(snapshot.group.coco_reasoning_effort || "");
+  const [reminderSteps, setReminderSteps] = useState(String(snapshot.group.todo_reminder_steps || 64));
   useEffect(() => {
     setCocoModel(snapshot.group.coco_model || "default");
   }, [snapshot.group.coco_model]);
+  useEffect(() => {
+    setCocoEffort(snapshot.group.coco_reasoning_effort || "");
+  }, [snapshot.group.coco_reasoning_effort]);
+  useEffect(() => {
+    setReminderSteps(String(snapshot.group.todo_reminder_steps || 64));
+  }, [snapshot.group.todo_reminder_steps]);
+  const selectedModel = findModelItem(models, cocoModel);
+  const effortKeys = Array.from(new Set([
+    ...(selectedModel ? Object.keys(selectedModel.reasoningEfforts) : []),
+    ...(cocoEffort ? [cocoEffort] : []),
+  ]));
+  const presets = permissionPresets(catalog).filter((p) => p.id !== "custom");
+  const currentPreset = snapshot.permission_preset || "custom";
+  const currentPresetInfo = presets.find((p) => p.id === currentPreset);
+  const teamEnabled = snapshot.group.team_enabled !== undefined ? snapshot.group.team_enabled : (snapshot.team_enabled !== false);
+  const saveReminderSteps = () => {
+    const n = Math.round(Number(reminderSteps));
+    const clamped = Number.isFinite(n) ? Math.min(10000, Math.max(1, n)) : 64;
+    setReminderSteps(String(clamped));
+    if (clamped !== (snapshot.group.todo_reminder_steps || 64)) {
+      onSaveGroupSettings({ todo_reminder_steps: clamped });
+    }
+  };
   const workingByRole = new Map<string, number>();
   for (const inst of snapshot.instances) {
     if (inst.working) workingByRole.set(inst.role_id, (workingByRole.get(inst.role_id) || 0) + 1);
@@ -223,22 +266,84 @@ function GroupInfo({
         <div className="goal-txt">{snapshot.group.goal || "（还没有填写群公告）"}</div>
         <div className="groupmodel">
           <label htmlFor="group-coco-model">coco 模型</label>
-          <select
+          <ModelPicker
             id="group-coco-model"
-            className="input"
             value={cocoModel}
-            onChange={(e) => {
-              const value = e.target.value;
+            models={models}
+            allowDefault
+            ariaLabel="coco 模型"
+            onChange={(value) => {
               setCocoModel(value);
-              onSaveGroupSettings({ coco_model: value });
+              setCocoEffort("");
+              onSaveGroupSettings({ coco_model: modelValueForSave(models, value), coco_reasoning_effort: "" });
+            }}
+          />
+        </div>
+        {effortKeys.length > 0 ? (
+          <div className="groupmodel">
+            <label htmlFor="group-coco-effort">coco 推理等级</label>
+            <select
+              id="group-coco-effort"
+              className="input"
+              value={cocoEffort}
+              onChange={(e) => {
+                const value = e.target.value;
+                setCocoEffort(value);
+                onSaveGroupSettings({ coco_reasoning_effort: value });
+              }}
+            >
+              <option value="">默认（模型默认）</option>
+              {effortKeys.map((k) => <option key={k} value={k}>{k}</option>)}
+            </select>
+          </div>
+        ) : null}
+        <div className="groupmodel permrow">
+          <label htmlFor="group-permission-preset">权限预设</label>
+          <select
+            id="group-permission-preset"
+            className="input"
+            value={currentPreset}
+            onChange={(e) => {
+              const spec = presets.find((p) => p.id === e.target.value);
+              if (!spec) return;
+              onSaveGroupSettings({ sandbox_mode: spec.sandbox_mode, approval_policy: spec.approval_policy });
             }}
           >
-            <option value="default">default（跟随全局默认模型）</option>
-            {modelOptions.filter((m) => m !== "default").map((m) => <option key={m} value={m}>{m}</option>)}
-            {cocoModel !== "default" && modelOptions.indexOf(cocoModel) < 0 ? (
-              <option value={cocoModel}>{cocoModel}（当前）</option>
-            ) : null}
+            {!currentPresetInfo ? <option value={currentPreset}>自定义（当前组合）</option> : null}
+            {presets.map((p) => <option key={p.id} value={p.id}>{p.label || p.id}</option>)}
           </select>
+          <div className="tiny">
+            {currentPresetInfo ? currentPresetInfo.description : "当前为自定义组合"}
+            {" · "}沙箱 {snapshot.sandbox_mode || "workspace-write"} · 审批 {snapshot.approval_policy || "ask"}
+          </div>
+        </div>
+        <div className="groupmodel teamcfg">
+          <label className="check tiny">
+            <input
+              type="checkbox"
+              checked={teamEnabled}
+              onChange={(e) => onSaveGroupSettings({ team_enabled: e.target.checked })}
+            />
+            启用共享任务板（team_task_* 工具）
+          </label>
+          <label htmlFor="group-todo-reminder" className="tiny">待办提醒间隔（步）</label>
+          <input
+            id="group-todo-reminder"
+            className="input"
+            type="number"
+            min={1}
+            max={10000}
+            value={reminderSteps}
+            onChange={(e) => setReminderSteps(e.target.value)}
+            onBlur={saveReminderSteps}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                saveReminderSteps();
+              }
+            }}
+            style={{ width: 100 }}
+          />
         </div>
         {snapshot.state_brief ? (
           <div className="brief-box">
@@ -323,6 +428,37 @@ function GroupInfo({
       </section>
 
       <section className="isec">
+        <div className="ih"><span>共享任务板</span><span>{(snapshot.team_tasks || []).length}</span></div>
+        {!(snapshot.team_tasks && snapshot.team_tasks.length) ? (
+          <div className="todo-note" style={{ marginTop: 0 }}>
+            {teamEnabled ? "暂无共享任务。coco 或实例可通过 team_task_create 创建带依赖、可认领的任务。" : "共享任务板已关闭；可在上方开启。"}
+          </div>
+        ) : (
+          snapshot.team_tasks.map((t) => {
+            const cls = t.status === "completed" ? "done" : t.status === "in_progress" ? "active" : "todo-i";
+            const ic = t.status === "completed" ? <Icon name="check" size={13} /> : t.status === "in_progress" ? <Icon name="clock" size={13} /> : <Icon name="circle" size={13} />;
+            const statusText = t.status === "completed" ? "已完成" : t.status === "in_progress" ? "进行中" : t.status === "deleted" ? "已删除" : "待认领";
+            const owner = t.owner_name || t.owner_id || "未认领";
+            return (
+              <div key={t.id} className={"todo team-task " + cls}>
+                {ic}
+                <div className="tt-wrap">
+                  <div className="tt">{t.subject}<span className="tiny mono"> {t.id} · rev {t.revision}</span></div>
+                  <div className="tby">
+                    {owner} · {statusText}
+                    {t.ready ? " · 可认领" : ""}
+                    {t.blocked_by.length ? " · 依赖 " + t.blocked_by.join(", ") : ""}
+                    {t.write_scopes.length ? " · 写入 " + t.write_scopes.join(", ") : ""}
+                  </div>
+                  {(t.write_scope_warnings || []).map((w, i) => <div key={i} className="team-warn">{w}</div>)}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </section>
+
+      <section className="isec">
         <div className="ih"><span>群文件</span><span>{snapshot.artifacts.length}</span></div>
         {snapshot.artifacts.length === 0 ? (
           <div className="todo-note" style={{ marginTop: 0 }}>暂无群文件。实例汇报时附带的产物会出现在这里。</div>
@@ -371,12 +507,20 @@ function RoleProfile({
       </div>
       <dl className="kv">
         <dt>简介</dt><dd>{role.summary || "（空）"}</dd>
-        <dt>模型</dt><dd className="mono" style={{ fontSize: 11 }}>{role.model || "default"}</dd>
+        <dt>模型</dt>
+        <dd className="mono" style={{ fontSize: 11 }}>
+          {role.model || "default"}
+          {role.reasoning_effort ? " · 推理 " + role.reasoning_effort : ""}
+        </dd>
         <dt>权限</dt>
         <dd>
           <div className="modewrap">
             <ModeChip mode={role.permission_mode} />
             <span className="modedesc">{PERM_DESC[role.permission_mode] || ""}</span>
+          </div>
+          <div className="tiny" style={{ marginTop: 4 }}>
+            预设 {rolePermissionPreset(role)} · 沙箱 {role.sandbox_mode || (role.permission_mode === "full" ? "danger-full-access" : "workspace-write")} · 审批{" "}
+            {role.approval_policy || (role.permission_mode === "full" ? "never" : "ask")}
           </div>
         </dd>
         <dt>并发</dt><dd>最多同时 {role.max_concurrent} 个实例</dd>
@@ -445,7 +589,8 @@ export function RightPanel({
   onEditRole,
   onOpenArtifact,
   onStopInstance,
-  modelOptions,
+  models,
+  catalog,
   onSaveGroupSettings,
 }: {
   snapshot: Snapshot;
@@ -458,8 +603,17 @@ export function RightPanel({
   onEditRole: (role: RoleCard | null) => void;
   onOpenArtifact: (artifact: Artifact) => void;
   onStopInstance: (instanceId: string) => void;
-  modelOptions: string[];
-  onSaveGroupSettings: (data: { coco_model?: string; goal?: string }) => void;
+  models: ModelListItem[];
+  catalog: ModelCatalog | null;
+  onSaveGroupSettings: (data: {
+    coco_model?: string;
+    coco_reasoning_effort?: string;
+    goal?: string;
+    approval_policy?: string;
+    sandbox_mode?: string;
+    team_enabled?: boolean;
+    todo_reminder_steps?: number;
+  }) => void;
 }) {
   const inst = snapshot.instances.find((i) => i.id === selectedInstanceId) || null;
   const role = roleView ? snapshot.roles.find((r) => r.id === roleView) || null : null;
@@ -510,7 +664,8 @@ export function RightPanel({
             onOpenArtifact={onOpenArtifact}
             onOpenInstance={(id) => { onSelectInstance(id); onTab("run"); }}
             onNewRole={() => onEditRole(null)}
-            modelOptions={modelOptions}
+            models={models}
+            catalog={catalog}
             onSaveGroupSettings={onSaveGroupSettings}
           />
         )}

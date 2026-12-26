@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import type { Approval, Artifact, Message, PermissionMode, RoleOverrides, RoleRequest, Snapshot } from "./types";
+import type { Approval, Artifact, Message, PermissionMode, PlanRequest, RoleOverrides, RoleRequest, Snapshot } from "./types";
 import {
   colorFor,
   fmtClock,
@@ -10,6 +10,9 @@ import {
   tokenizeMentions,
 } from "./format";
 import { Avatar, Icon } from "./icons";
+import { MarkdownView } from "./markdown";
+import { ModelPicker } from "./ModelPicker";
+import type { ModelListItem } from "./models";
 
 function RichText({ text, names }: { text: string; names: string[] }) {
   const tokens = tokenizeMentions(text, names);
@@ -36,7 +39,9 @@ function ApprovalCard({
   const detail = approval ? approval.detail : fallbackText;
   const who = approval ? approval.actor_name : actorName;
   const pending = status === "pending" && !!approval;
-  const label = status === "approved" ? "已批准" : status === "rejected" ? "已拒绝" : "待审批";
+  const outcome = approval ? approval.outcome : null;
+  const label = status === "approved" ? "已批准" : status === "rejected" ? "已拒绝" : status === "cancelled" ? "已取消" : status === "unavailable" ? "无人处理" : "待审批";
+  const outcomeNote = outcome === "allowed-once" ? "单次授权" : outcome === "cancelled" ? "审批被撤回/实例停止" : outcome === "unavailable" ? "无人应答，按拒绝处理" : "";
   return (
     <div className="mcard approval">
       <div className="cardhead">
@@ -47,7 +52,7 @@ function ApprovalCard({
         </div>
         <span className={"cstatus " + status}>{label}</span>
       </div>
-      <div className="card-body">{detail}</div>
+      <div className="card-body">{detail}{outcomeNote ? <span className="tiny"> · {outcomeNote}</span> : null}</div>
       {pending && approval ? (
         <div className="card-actions">
           <button className="btn primary sm" type="button" onClick={() => onResolve(approval.id, "approved")}>
@@ -81,6 +86,7 @@ function RoleRequestCard({
   const [name, setName] = useState(draft.name || "");
   const [permission, setPermission] = useState<PermissionMode>(draft.permission_mode === "full" ? "full" : "approval");
   const [model, setModel] = useState(draft.model || "default");
+  const [reasoning, setReasoning] = useState(draft.reasoning_effort || "");
   const [maxConc, setMaxConc] = useState(String(draft.max_concurrent || 1));
   const [markdown, setMarkdown] = useState(request && typeof request.markdown === "string" ? request.markdown : "");
 
@@ -95,6 +101,9 @@ function RoleRequestCard({
     const clamped = Number.isFinite(parsed) ? Math.min(16, Math.max(1, parsed)) : 1;
     onResolve(request.id, "approved", {
       permission_mode: permission,
+      approval_policy: permission === "full" ? "never" : "ask",
+      sandbox_mode: permission === "full" ? "danger-full-access" : "workspace-write",
+      reasoning_effort: reasoning.trim() || undefined,
       model: model.trim() || "default",
       max_concurrent: clamped,
       name: cleanName,
@@ -167,6 +176,16 @@ function RoleRequestCard({
                 onChange={(e) => setMaxConc(e.target.value)}
               />
             </div>
+            <div className="rc-field">
+              <label htmlFor={"rc-reasoning-" + request.id}>推理等级（可选）</label>
+              <input
+                id={"rc-reasoning-" + request.id}
+                className="input mono"
+                value={reasoning}
+                onChange={(e) => setReasoning(e.target.value)}
+                placeholder="默认 / 模型声明的档位"
+              />
+            </div>
           </div>
           <div className="rc-md-field">
             <label htmlFor={"rc-md-" + request.id}>岗位职责说明（Markdown，coco 起草，可修改）</label>
@@ -200,11 +219,67 @@ function RoleRequestCard({
   );
 }
 
+function PlanCard({
+  request,
+  fallbackText,
+  onResolve,
+}: {
+  request: PlanRequest | undefined;
+  fallbackText: string;
+  onResolve: (id: string, decision: "approved" | "keep_planning", feedback?: string) => void;
+}) {
+  const [feedback, setFeedback] = useState("");
+  const status = request ? request.status : "pending";
+  const pending = status === "pending" && !!request;
+  const label = status === "approved" ? "已批准" : status === "keep_planning" ? "继续规划" : status === "rejected" ? "已拒绝" : "待你批准";
+  return (
+    <div className="mcard plancard">
+      <div className="cardhead">
+        <span className="card-ic ok"><Icon name="shield" size={15} /></span>
+        <div className="card-title-wrap">
+          <div className="card-title">执行计划确认</div>
+          <div className="card-sub">coco 提交 · {fallbackText}</div>
+        </div>
+        <span className={"cstatus " + (status === "approved" ? "approved" : status === "pending" ? "pending" : "rejected")}>{label}</span>
+      </div>
+      {request ? <div className="planview"><MarkdownView text={request.plan} /></div> : null}
+      {pending && request ? (
+        <>
+          <textarea
+            className="input"
+            rows={2}
+            placeholder="可选：选择「继续规划」时给 coco 的修改意见"
+            aria-label="计划修改意见"
+            value={feedback}
+            onChange={(e) => setFeedback(e.target.value)}
+          />
+          <div className="card-actions">
+            <button className="btn primary sm" type="button" onClick={() => onResolve(request.id, "approved")}>
+              <Icon name="check" size={12} />批准计划
+            </button>
+            <button className="btn ghost sm" type="button" onClick={() => onResolve(request.id, "keep_planning", feedback.trim())}>
+              <Icon name="edit" size={12} />继续规划
+            </button>
+            <span className="tiny">批准后退出计划模式并按计划执行；继续规划会把反馈交给 coco 修订。</span>
+          </div>
+        </>
+      ) : (
+        <div className="card-actions">
+          <span className="tiny">
+            {status === "approved" ? "计划已批准，coco 已退出计划模式。" : status === "keep_planning" ? "已退回 coco 继续规划" + (request && request.feedback ? "：" + request.feedback : "。") : "这条计划请求已结束。"}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MessageStream({
   snapshot,
   names,
   onResolveApproval,
   onResolveRole,
+  onResolvePlan,
   onOpenInstance,
   onOpenArtifact,
   onToast,
@@ -213,6 +288,7 @@ function MessageStream({
   names: string[];
   onResolveApproval: (id: string, decision: "approved" | "rejected") => void;
   onResolveRole: (id: string, decision: "approved" | "rejected", overrides?: RoleOverrides) => void;
+  onResolvePlan: (id: string, decision: "approved" | "keep_planning", feedback?: string) => void;
   onOpenInstance: (id: string) => void;
   onOpenArtifact: (artifact: Artifact) => void;
   onToast: (message: string) => void;
@@ -276,6 +352,7 @@ function MessageStream({
             instanceIds={instanceIds}
             onResolveApproval={onResolveApproval}
             onResolveRole={onResolveRole}
+            onResolvePlan={onResolvePlan}
             onOpenInstance={onOpenInstance}
             onOpenArtifact={onOpenArtifact}
             onToast={onToast}
@@ -293,6 +370,7 @@ function MessageRow({
   instanceIds,
   onResolveApproval,
   onResolveRole,
+  onResolvePlan,
   onOpenInstance,
   onOpenArtifact,
   onToast,
@@ -303,6 +381,7 @@ function MessageRow({
   instanceIds: Set<string>;
   onResolveApproval: (id: string, decision: "approved" | "rejected") => void;
   onResolveRole: (id: string, decision: "approved" | "rejected", overrides?: RoleOverrides) => void;
+  onResolvePlan: (id: string, decision: "approved" | "keep_planning", feedback?: string) => void;
   onOpenInstance: (id: string) => void;
   onOpenArtifact: (artifact: Artifact) => void;
   onToast: (message: string) => void;
@@ -334,6 +413,10 @@ function MessageRow({
   if (msg.kind === "role_card_request") {
     const req = snapshot.role_requests.find((r) => r.id === msg.request_id);
     return <RoleRequestCard request={req} fallbackText={msg.text} onResolve={onResolveRole} onToast={onToast} />;
+  }
+  if (msg.kind === "plan_request") {
+    const req = (snapshot.plan_requests || []).find((r) => r.id === msg.request_id);
+    return <PlanCard request={req} fallbackText={msg.text} onResolve={onResolvePlan} />;
   }
 
   const isCoco = msg.kind === "coco";
@@ -381,7 +464,19 @@ function MessageRow({
   );
 }
 
-function Composer({ onSend, connected }: { onSend: (text: string) => void; connected: boolean }) {
+function Composer({
+  onSend,
+  connected,
+  models,
+  cocoModel,
+  onChangeCocoModel,
+}: {
+  onSend: (text: string) => void;
+  connected: boolean;
+  models: ModelListItem[];
+  cocoModel: string;
+  onChangeCocoModel?: (value: string) => void;
+}) {
   const [text, setText] = useState("");
   const taRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -401,6 +496,17 @@ function Composer({ onSend, connected }: { onSend: (text: string) => void; conne
 
   return (
     <div className="composer">
+      <div className="composer-top">
+        <ModelPicker
+          compact
+          value={cocoModel}
+          models={models}
+          allowDefault
+          ariaLabel="coco 模型"
+          onChange={(value) => { if (onChangeCocoModel) onChangeCocoModel(value); }}
+        />
+        <span className="tiny">模型切换从下一次审视生效</span>
+      </div>
       <div className="inputwrap">
         <textarea
           ref={taRef}
@@ -431,22 +537,30 @@ export function ChatPane({
   onSend,
   onResolveApproval,
   onResolveRole,
+  onResolvePlan,
   onOpenInstance,
   onOpenArtifact,
   onOpenInfo,
   onOpenSettings,
   onToast,
+  models,
+  onTogglePlanMode,
+  onChangeCocoModel,
 }: {
   snapshot: Snapshot;
   wsConnected: boolean;
   onSend: (text: string) => void;
   onResolveApproval: (id: string, decision: "approved" | "rejected") => void;
   onResolveRole: (id: string, decision: "approved" | "rejected", overrides?: RoleOverrides) => void;
+  onResolvePlan: (id: string, decision: "approved" | "keep_planning", feedback?: string) => void;
   onOpenInstance: (id: string) => void;
   onOpenArtifact: (artifact: Artifact) => void;
   onOpenInfo: () => void;
   onOpenSettings: () => void;
   onToast: (message: string) => void;
+  models: ModelListItem[];
+  onTogglePlanMode: () => void;
+  onChangeCocoModel: (value: string) => void;
 }) {
   const [noticeOpen, setNoticeOpen] = useState(false);
   const working = snapshot.instances.filter((i) => i.working);
@@ -476,6 +590,14 @@ export function ChatPane({
             </button>
           ))}
         </div>
+        <button
+          className={"planbtn" + (snapshot.plan_mode ? " on" : "")}
+          type="button"
+          onClick={onTogglePlanMode}
+          title="计划模式：coco 先探索并提交计划，群主批准后再执行"
+        >
+          {snapshot.plan_mode ? "计划中" : "计划模式"}
+        </button>
         <button className="iconbtn" type="button" aria-label="群信息" title="群信息" onClick={onOpenInfo}>
           <Icon name="info" size={17} />
         </button>
@@ -521,12 +643,19 @@ export function ChatPane({
         names={names}
         onResolveApproval={onResolveApproval}
         onResolveRole={onResolveRole}
+        onResolvePlan={onResolvePlan}
         onOpenInstance={onOpenInstance}
         onOpenArtifact={onOpenArtifact}
         onToast={onToast}
       />
 
-      <Composer onSend={onSend} connected={wsConnected} />
+      <Composer
+        onSend={onSend}
+        connected={wsConnected}
+        models={models}
+        cocoModel={snapshot.group.coco_model || "default"}
+        onChangeCocoModel={onChangeCocoModel}
+      />
     </main>
   );
 }

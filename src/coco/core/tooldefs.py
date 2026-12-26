@@ -45,6 +45,77 @@ READ_TOOL_SPECS: list[dict[str, Any]] = [
     ),
 ]
 
+TEAM_TOOL_SPECS: list[dict[str, Any]] = [
+    _fn(
+        "team_task_create",
+        "在共享任务板上创建任务（可带依赖 blocked_by 与写入范围 write_scopes 提示）。",
+        {
+            "subject": {"type": "string", "description": "任务标题"},
+            "description": {"type": "string", "description": "任务详情、验收标准"},
+            "blocked_by": {"type": "array", "items": {"type": "string"}, "description": "依赖的任务 id"},
+            "write_scopes": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "可选：预计修改的相对路径前缀，用于重叠提醒",
+            },
+            "owner": {"type": "string", "description": "可选：负责人名称（仅 coco 可指定）"},
+        },
+        ["subject"],
+    ),
+    _fn(
+        "team_task_list",
+        "查看共享任务板（含 revision、owner、依赖、就绪状态与写入范围重叠提醒）。",
+        {
+            "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "all"]},
+            "owner": {"type": "string", "description": "按负责人名称或 id 过滤"},
+            "unowned": {"type": "boolean", "description": "只看无人认领的任务"},
+        },
+    ),
+    _fn("team_task_get", "读取单个共享任务及 revision。", {"task_id": {"type": "string"}}, ["task_id"]),
+    _fn(
+        "team_task_update",
+        "更新共享任务（CAS：必须带当前 revision）：claim 认领、complete 完成、release 释放、reopen 重开、assign/reassign 仅 coco 分配、edit 编辑、delete 删除。",
+        {
+            "task_id": {"type": "string"},
+            "action": {
+                "type": "string",
+                "enum": ["claim", "complete", "release", "reopen", "assign", "reassign", "edit", "delete"],
+            },
+            "revision": {"type": "integer", "description": "任务当前 revision，过期会被拒绝"},
+            "subject": {"type": "string"},
+            "description": {"type": "string"},
+            "blocked_by": {"type": "array", "items": {"type": "string"}},
+            "write_scopes": {"type": "array", "items": {"type": "string"}},
+            "owner": {"type": "string", "description": "assign/reassign 时的负责人名称或 id"},
+        },
+        ["task_id", "action", "revision"],
+    ),
+]
+
+PLAN_TOOL_SPECS: list[dict[str, Any]] = [
+    _fn(
+        "exit_plan_mode",
+        "计划模式下把完整计划（Markdown）提交给群主审批；批准后退出计划模式并开始执行，群主要求继续规划时按反馈修订。",
+        {"plan": {"type": "string", "description": "完整计划，Markdown 格式，从标题开始"}},
+        ["plan"],
+    ),
+]
+
+AGENT_CONTROL_SPECS: list[dict[str, Any]] = [
+    _fn("list_agents", "查看当前团队里的成员与实例（名称、id、角色、状态、任务）。", {}),
+    _fn(
+        "wait_agent",
+        "等待发给自己的下一条消息（例如协作实例或 coco 的消息），超时返回无消息。",
+        {"timeout": {"type": "number", "description": "等待秒数，默认 30，最大 120"}},
+    ),
+    _fn(
+        "interrupt_agent",
+        "中断/停止目标实例的当前工作（仅 coco 或实例负责人可停止自己的协作对象）。",
+        {"target": {"type": "string", "description": "实例 id 或显示名"}},
+        ["target"],
+    ),
+]
+
 COCO_TOOL_SPECS: list[dict[str, Any]] = [
     _fn(
         "send_message",
@@ -86,9 +157,13 @@ COCO_TOOL_SPECS: list[dict[str, Any]] = [
             "summary": {"type": "string"},
             "persona": {"type": "string"},
             "instructions": {"type": "string"},
-            "model": {"type": "string", "description": "模型 id 或 default"},
+            "model": {"type": "string", "description": "模型 id、provider::model 或 default"},
+            "reasoning_effort": {"type": "string", "description": "可选：模型声明的推理等级"},
+            "markdown": {"type": "string", "description": "岗位职责说明（Markdown：职责、范围、交付标准、边界）"},
             "tools": {"type": "array", "items": {"type": "string"}},
             "permission_mode": {"type": "string", "enum": ["approval", "full"]},
+            "approval_policy": {"type": "string", "enum": ["ask", "never"]},
+            "sandbox_mode": {"type": "string", "enum": ["read-only", "workspace-write", "danger-full-access"]},
             "max_concurrent": {"type": "integer"},
             "reason": {"type": "string", "description": "为什么建议新建或修改这个岗位"},
         },
@@ -120,7 +195,7 @@ COCO_TOOL_SPECS: list[dict[str, Any]] = [
         },
         ["items"],
     ),
-] + READ_TOOL_SPECS
+] + PLAN_TOOL_SPECS + AGENT_CONTROL_SPECS + TEAM_TOOL_SPECS + READ_TOOL_SPECS
 
 WORKER_COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
     _fn(
@@ -178,4 +253,10 @@ WORKER_COLLAB_TOOL_SPECS: list[dict[str, Any]] = [
         },
         ["status"],
     ),
-] + READ_TOOL_SPECS
+    _fn(
+        "send_message",
+        "给团队里的另一位成员（例如 coco 或协作实例）发消息；对方调用 wait_agent 或等待回复时会收到。",
+        {"to": {"type": "string", "description": "目标：coco、实例 id 或显示名"}, "text": {"type": "string"}},
+        ["to", "text"],
+    ),
+] + AGENT_CONTROL_SPECS + TEAM_TOOL_SPECS + READ_TOOL_SPECS

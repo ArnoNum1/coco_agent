@@ -36,6 +36,7 @@ class DomainTool:
     parameters: dict[str, Any]
     needs_approval: bool
     run: Callable[[Path, dict[str, Any]], str]
+    timeout_ms: int = 30_000
 
 
 def _safe_path(root: Path, rel: str) -> Path:
@@ -235,6 +236,7 @@ DOMAIN_TOOLS: dict[str, DomainTool] = {
         parameters={"type": "object", "properties": {}},
         needs_approval=True,
         run=_run_tests,
+        timeout_ms=90_000,
     ),
 }
 
