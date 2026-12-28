@@ -20,7 +20,7 @@ Local-first · human-in-the-loop approvals · role cards with Markdown job descr
 
 ![coco_agent workbench](docs/assets/workbench.png)
 
-<p align="center"><sub>A real room: the group chat on the left, a role-card confirmation in the middle, and an editable role profile with rendered Markdown responsibilities on the right. Screenshots use demo data; the UI copy is currently Chinese.</sub></p>
+<p align="center"><sub>The workbench: the group chat on the left, a role-card confirmation in the middle, and an editable role profile with rendered Markdown responsibilities on the right. Screenshots use demo data; the UI copy is currently Chinese.</sub></p>
 
 ## What is coco_agent?
 
@@ -46,7 +46,7 @@ It is not another chat box. It is a small operating system for a team of coding 
 
 <img src="docs/assets/model-settings.png" alt="Model configuration page" width="860" />
 
-<p align="center"><sub>Model configuration: provider presets, protocol selection, write-only credentials, model discovery, auxiliary models, and retry policy settings.</sub></p>
+<p align="center"><sub>Model configuration: the default model, a configured provider with its protocol, masked saved credential and discovered models, and auxiliary models for compaction and title generation.</sub></p>
 
 ## How it works
 

@@ -46,7 +46,7 @@
 
 <img src="docs/assets/model-settings.png" alt="模型配置页" width="860" />
 
-<p align="center"><sub>模型配置：供应商预设、协议选择、只写不读的凭据存储、模型探测、辅助模型，以及重试策略设置。</sub></p>
+<p align="center"><sub>模型配置：默认模型、已配置的供应商（协议、脱敏的已保存密钥与探测到的模型），以及用于压缩和标题生成的辅助模型。</sub></p>
 
 ## 它是怎么工作的
 
