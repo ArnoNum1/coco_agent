@@ -28,7 +28,7 @@ export function Sidebar({
             <circle cx="11" cy="12" r="4.2" fill="#fbf6ee" />
             <circle cx="17.4" cy="16.4" r="4.2" fill="#fbf6ee" fillOpacity=".78" stroke="#b85c38" strokeWidth="1.4" />
           </svg>
-          <span className="btext">coco_agent</span>
+          <span className="btext">CoCo_Agent</span>
         </span>
         <button className="iconbtn" type="button" aria-label="新建群" title="新建群" onClick={onNewGroup}>
           <Icon name="plus" size={15} />

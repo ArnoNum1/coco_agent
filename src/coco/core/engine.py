@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from coco import DISPLAY_NAME
 from coco.appconfig import ModelRegistry, ResolvedModel
 from coco.core import archive, compaction, team
 from coco.core import context as context_mod
@@ -277,7 +278,7 @@ class RoomEngine:
     def snapshot(self) -> dict[str, Any]:
         snap = self.state.to_dict(self.roles_payload())
         snap["demo"] = self.demo
-        snap["workspace"] = self.store.workspace_name() if self.store is not None else "coco_agent demo"
+        snap["workspace"] = self.store.workspace_name() if self.store is not None else f"{DISPLAY_NAME} demo"
         snap["model_configured"] = self.demo or self.models.resolve(None) is not None
         snap["default_model"] = "demo" if self.demo else self.models.config.default_model
         return snap

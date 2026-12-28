@@ -209,11 +209,11 @@ export default function App() {
   };
 
   return (
-    <div className="shell" aria-label="coco_agent 工作台">
+    <div className="shell" aria-label="CoCo_Agent 工作台">
       <Sidebar
         groups={groups}
         activeGroupId={activeGroupId}
-        workspaceName={workspace ? workspace.name : "coco_agent"}
+        workspaceName={workspace ? workspace.name : "CoCo_Agent"}
         demo={workspace ? workspace.demo : false}
         onSelect={(id) => { if (id !== activeGroupId) setActiveGroupId(id); }}
         onNewGroup={() => setShowNewGroup(true)}

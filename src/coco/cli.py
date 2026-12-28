@@ -1,4 +1,4 @@
-"""Command line entry point for coco_agent."""
+"""Command line entry point for CoCo_Agent."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Annotated
 import typer
 import yaml
 
-from coco import __version__
+from coco import DISPLAY_NAME, __version__
 from coco.appconfig import ModelRegistry
 from coco.core.engine import RoomEngine
 from coco.core.ledger import EventLedger
@@ -23,7 +23,7 @@ app = typer.Typer(
     name="coco",
     add_completion=False,
     no_args_is_help=True,
-    help="coco_agent — 群聊式多 Agent 协作工作台",
+    help=f"{DISPLAY_NAME} — 群聊式多 Agent 协作工作台",
 )
 
 
@@ -47,7 +47,7 @@ def _require_workspace(path: Path) -> WorkspaceStore:
 
 def _version_callback(value: bool) -> None:
     if value:
-        typer.echo(f"coco_agent {__version__}")
+        typer.echo(f"{DISPLAY_NAME} {__version__}")
         raise typer.Exit()
 
 
@@ -64,7 +64,7 @@ def _root(
         ),
     ] = False,
 ) -> None:
-    """coco_agent command line interface."""
+    """CoCo_Agent command line interface."""
 
 
 @app.command()
@@ -117,7 +117,7 @@ def start(
     url = f"http://{host}:{actual_port}"
     if not no_browser:
         threading.Timer(0.9, lambda: webbrowser.open(url)).start()
-    typer.secho(f"coco_agent → {url}  (Ctrl+C to stop)", fg=typer.colors.GREEN)
+    typer.secho(f"{DISPLAY_NAME} → {url}  (Ctrl+C to stop)", fg=typer.colors.GREEN)
     uvicorn.run(fastapi_app, host=host, port=actual_port, log_level="warning")
 
 

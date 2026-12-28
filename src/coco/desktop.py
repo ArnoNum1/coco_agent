@@ -19,10 +19,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from coco import __version__
+from coco import DISPLAY_NAME, __version__
 from coco.workspace import init_workspace
 
-APP_NAME = "coco_agent"
+APP_NAME = "coco_agent"  # health-probe protocol identifier; kept stable across upgrades
 
 
 def is_frozen() -> bool:
@@ -174,7 +174,7 @@ class DesktopServer:
                 break
             time.sleep(0.1)
         self.stop()
-        raise RuntimeError("coco_agent 本地服务启动超时")
+        raise RuntimeError(f"{DISPLAY_NAME} 本地服务启动超时")
 
     def stop(self) -> None:
         if self._server is not None:
@@ -304,7 +304,7 @@ def run_smoke_test(workspace: Path, out_path: Path, *, demo: bool = False) -> di
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="coco-agent", description="coco_agent 桌面工作台")
+    parser = argparse.ArgumentParser(prog="coco-agent", description=f"{DISPLAY_NAME} 桌面工作台")
     parser.add_argument("--workspace", "-w", default=None, help="工作空间目录（默认：exe 所在目录）")
     parser.add_argument("--port", type=int, default=0, help="本地服务端口（默认随机空闲端口）")
     parser.add_argument("--demo", action="store_true", help="演示模式")
@@ -316,11 +316,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result.get("ok") else 1
 
     workspace = ensure_workspace(resolve_workspace(args.workspace))
-    log_line(workspace, "启动 coco_agent v" + __version__ + "（frozen=" + str(is_frozen()) + "）workspace=" + str(workspace))
+    log_line(workspace, "启动 " + DISPLAY_NAME + " v" + __version__ + "（frozen=" + str(is_frozen()) + "）workspace=" + str(workspace))
     existing = find_existing_instance(workspace)
     if existing:
         log_line(workspace, "检测到已运行实例：" + existing + "，直接复用")
-        run_desktop_window(existing, workspace, "coco_agent v" + __version__)
+        run_desktop_window(existing, workspace, DISPLAY_NAME + " v" + __version__)
         return 0
 
     server = DesktopServer(workspace, port=args.port, demo=args.demo)
@@ -331,13 +331,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             import ctypes
 
-            ctypes.windll.user32.MessageBoxW(None, "coco_agent 启动失败：\n" + str(exc), "coco_agent", 0x10)
+            ctypes.windll.user32.MessageBoxW(None, DISPLAY_NAME + " 启动失败：\n" + str(exc), DISPLAY_NAME, 0x10)
         except Exception:  # noqa: BLE001
             pass
         return 1
     write_runtime(workspace, url, server.port)
     log_line(workspace, "服务已启动：" + url)
-    title = "coco_agent v" + __version__
+    title = DISPLAY_NAME + " v" + __version__
     try:
         strategy = run_desktop_window(url, workspace, title)
         log_line(workspace, "桌面窗口关闭（打开方式=" + strategy + "）")

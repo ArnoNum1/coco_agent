@@ -1,6 +1,6 @@
 <div align="center">
 
-# coco_agent
+# CoCo_Agent
 
 ### 像群聊一样协作的多智能体团队
 
@@ -18,13 +18,13 @@
 
 </div>
 
-![coco_agent 工作台](docs/assets/workbench.png)
+![CoCo_Agent 工作台](docs/assets/workbench.png)
 
 <p align="center"><sub>真实的工作台界面：左侧是群聊，中间是岗位卡确认，右侧是带 Markdown 渲染的岗位职责文档。截图使用演示数据，界面文案目前为中文。</sub></p>
 
-## coco_agent 是什么？
+## CoCo_Agent 是什么？
 
-`coco_agent` 是一个面向软件开发的**本地多智能体工作台**，它把智能体协作组织成一场群聊，而不是藏在黑盒里的循环。
+`CoCo_Agent` 是一个面向软件开发的**本地多智能体工作台**，它把智能体协作组织成一场群聊，而不是藏在黑盒里的循环。
 
 为你的项目建一个群：你是群主，**coco** 是主智能体，**岗位卡**是可复用的岗位说明书——架构师、开发、评审、安全审计，或者任何你自己定义的岗位。每张岗位卡都带有自己的模型、推理等级、工具、权限预设、并发上限，以及一份 Markdown 职责文档，写清楚这个岗位负责什么。
 
@@ -221,7 +221,7 @@ $COCO_HOME 或 ~/.coco/                # 全局模型配置（不会随工作空
 - **桌面端**：PyInstaller 单文件 exe + pywebview（WebView2），`desktop` 为可选依赖。
 - **引擎**：`RoomEngine` 驱动事件投影、coco 判断、岗位实例、审批、任务板、计划模式、压缩和运行上下文快照。完整设计与实现说明见 [`docs/design.md`](docs/design.md)。
 - **质量保障**：137 项 pytest 测试、ruff 检查、TypeScript 类型检查与生产构建、无头浏览器端到端检查（旧版 32 项 + 新版 21 项 + 真实工作空间 6 项），以及 CI 和发布流程中的冻结 exe 冒烟测试。
-- **设计借鉴**：模型配置、凭据引用、协议适配、重试策略、工具流水线、共享任务板、压缩事件和计划模式参考了 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）。`coco_agent` 是独立的 Python / FastAPI / React / pywebview 实现，不使用 Cordis、TypeScript 或 Electron。
+- **设计借鉴**：模型配置、凭据引用、协议适配、重试策略、工具流水线、共享任务板、压缩事件和计划模式参考了 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）。`CoCo_Agent` 是独立的 Python / FastAPI / React / pywebview 实现，不使用 Cordis、TypeScript 或 Electron。
 
 ## 项目状态与已知限制
 

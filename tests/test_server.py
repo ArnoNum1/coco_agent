@@ -40,7 +40,7 @@ def test_demo_workspace_snapshot_and_static(tmp_path: Path) -> None:
     with TestClient(create_app(demo=True, models=_models(tmp_path))) as client:
         ws = client.get("/api/workspace").json()
         assert ws["demo"] is True
-        assert ws["name"] == "coco_agent demo"
+        assert ws["name"] == "CoCo_Agent demo"
         assert ws["groups"][0]["id"] == "default"
         assert ws["groups"][0]["working_count"] == 1
         assert ws["groups"][0]["role_count"] == 3

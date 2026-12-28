@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import ValidationError
 from starlette.websockets import WebSocket
 
+from coco import DISPLAY_NAME
 from coco.appconfig import ModelRegistry
 from coco.core.config import GroupConfig, RoleCard
 from coco.core.demo import demo_group
@@ -105,7 +106,7 @@ class Runtime:
         return rows
 
     def workspace_info(self) -> dict[str, Any]:
-        name = "coco_agent demo" if self.demo else (self.store.workspace_name() if self.store else "coco_agent")
+        name = f"{DISPLAY_NAME} demo" if self.demo else (self.store.workspace_name() if self.store else DISPLAY_NAME)
         return {
             "name": name,
             "demo": self.demo,

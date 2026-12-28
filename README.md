@@ -1,6 +1,6 @@
 <div align="center">
 
-# coco_agent
+# CoCo_Agent
 
 ### A multi-agent team that works like a group chat.
 
@@ -18,13 +18,13 @@ Local-first · human-in-the-loop approvals · role cards with Markdown job descr
 
 </div>
 
-![coco_agent workbench](docs/assets/workbench.png)
+![CoCo_Agent workbench](docs/assets/workbench.png)
 
 <p align="center"><sub>The workbench: the group chat on the left, a role-card confirmation in the middle, and an editable role profile with rendered Markdown responsibilities on the right. Screenshots use demo data; the UI copy is currently Chinese.</sub></p>
 
-## What is coco_agent?
+## What is CoCo_Agent?
 
-`coco_agent` is a **local multi-agent workbench for software work**, organized like a group chat instead of a hidden agent loop.
+`CoCo_Agent` is a **local multi-agent workbench for software work**, organized like a group chat instead of a hidden agent loop.
 
 Create a group for your project. You are the group owner, **coco** is the lead agent, and **role cards** are reusable job descriptions — Architect, Developer, Reviewer, Security Auditor, or anything you define. Each role card carries its own model, reasoning level, tools, permission preset, concurrency limit, and a Markdown document describing what the job is responsible for.
 
@@ -221,7 +221,7 @@ Nothing under `.coco/` or `$COCO_HOME` should be committed. Model API keys never
 - **Desktop**: PyInstaller single-file exe + pywebview (WebView2), optional `desktop` dependency.
 - **Engine**: `RoomEngine` drives event projection, coco appraisals, role instances, approvals, task board, plan mode, compaction, and runtime context snapshots. See [`docs/design.md`](docs/design.md) for the full design and implementation notes.
 - **Quality**: 137 pytest tests, ruff lint, TypeScript typecheck + production build, headless-browser end-to-end checks (legacy 32 + new 21 + real-workspace 6), and frozen-exe smoke tests in CI and releases.
-- **Design ideas**: model configuration, credential references, protocol adapters, retry policy, tool pipeline, shared task board, compaction events, and plan mode are inspired by [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh). `coco_agent` is an independent Python / FastAPI / React / pywebview implementation and does not use Cordis, TypeScript, or Electron.
+- **Design ideas**: model configuration, credential references, protocol adapters, retry policy, tool pipeline, shared task board, compaction events, and plan mode are inspired by [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh). `CoCo_Agent` is an independent Python / FastAPI / React / pywebview implementation and does not use Cordis, TypeScript, or Electron.
 
 ## Project status & known limitations
 

@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect as StarletteWSDisconnect
 
-from coco import __version__
+from coco import DISPLAY_NAME, __version__
 from coco.appconfig import ModelRegistry, SettingsConflict, discover_models, test_connection
 from coco.core.config import ProviderConfig
 from coco.credentials import CredentialError
@@ -56,7 +56,7 @@ def create_app(
         finally:
             await runtime.shutdown()
 
-    app = FastAPI(title="coco_agent", version=__version__, lifespan=lifespan)
+    app = FastAPI(title=DISPLAY_NAME, version=__version__, lifespan=lifespan)
 
     def rt(request: Request) -> Runtime:
         return request.app.state.runtime
