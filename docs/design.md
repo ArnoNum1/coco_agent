@@ -64,7 +64,7 @@
 - M2：真实引擎（模型配置页 + provider、事件驱动 coco、岗位卡并发实例、权限模式、工具/worktree、todo 与汇报、`coco run`）。
 - M3：回放/报告、错误恢复、预算、文档、打包。
 
-## 9. 当前实现状态与差异说明（v0.4.0）
+## 9. 当前实现状态与差异说明（v0.4.1）
 
 > 本节只追加实现状态，不改写上面的规范；§1–§8 仍是对齐要求，原文标为「以后 / M3」的部分继续作为后续项。
 
@@ -87,6 +87,7 @@
   - 团队与协作：`core/team.py` 共享任务板（blockedBy 无环 DAG、revision CAS、owner、writeScopes 前缀与重叠警告、墓碑、256 上限）；coco/实例工具 `team_task_create/list/get/update`；实例间 `list_agents/send_message/wait_agent` 与 coco `interrupt_agent`；群设置可开关任务板。
   - 压缩/计划/提醒/上下文：`compaction.start/summary/end` 事件带锁、`shadowed_seqs` 与摘要块（`coco_memory.json` 保留兼容缓存）；溢出先确定性裁剪超大工具输出并记 `compaction.prune`；`/compact` 手动压缩；`/plan` 与 `exit_plan_mode` + 计划审批卡（批准退出计划模式 / 继续规划带反馈）；实例 todo 过时提醒；每次 coco/实例审视按来源分节生成运行时上下文哈希快照（`context.snapshot`），变化才写。
   - 前端：模型配置页新增内置目录、协议、凭据引用、只写密钥更换/清除/显示切换、模型输入模态/推理等级/排序、重试策略高级设置、可搜索勾选探测列表、辅助模型区与配置文件入口；可搜索分组 `ModelPicker` 接入输入框/群信息/岗位卡；聊天新增计划模式开关与计划确认卡、审批闭合结果显示；右栏新增共享任务板、权限预设、推理等级与任务板开关/待办提醒间隔。
+- **v0.4.1 增量**：项目展示名统一为 `CoCo_Agent`（新增 `coco.DISPLAY_NAME`）：两份 README 标题与说明、Web 页面标题/侧栏品牌/无障碍标签、桌面窗口标题与报错弹窗、CLI 帮助/版本/启动横幅、FastAPI 标题与演示工作空间显示名（`CoCo_Agent demo`）；内部包名 `coco-agent`、CLI 命令 `coco`、exe 文件名与 `/api/health` 探测标识保持兼容不变；README 截图按新品牌重截。
 - **§7 界面**：三栏 Web UI、群头部工作中实例、运行详情 / 群信息（公告、群状态简报、coco 模型选择、岗位卡名册、群待办、群文件）、岗位卡资料与编辑、审批卡、计划确认卡、新建/修改岗位卡确认卡、全局模型配置页、移动端堆叠；`docs/mockups/project-room.html` 保留为 v2 历史原型，实际界面在 `web/`。
 - **§8 技术**：Python 3.11+ / FastAPI + WebSocket / Pydantic / 追加式事件账本；React + Vite + TS 构建到 `src/coco/web/dist`（作为当前源码打包输入，不按版本堆积）；运行时依赖包含 `httpx` 与 `websockets`（`uv export --no-dev` 已核对，纯运行环境可导入）；`WorkspaceStore` / `ModelRegistry` 使用可重入锁 + 临时文件原子替换写入，避免 HTTP 并发读写看到半截 YAML。
 - **Windows 桌面 exe（v0.2.0 新增交付形态，不改写上文规范）**：`src/coco/desktop.py` 为双击入口——独立 WebView2 窗口（pywebview，失败回退 Edge 应用窗口/默认浏览器）；默认工作空间为 **exe 所在目录**（首次自动 `init_workspace`，不可写时回退 `~/.coco/workspace`）；单实例（`.coco/desktop.json` + 健康探测，第二次双击复用已有服务）；关闭最后一个窗口自动停服务；`--smoke-test` 自检内置前端与资源。`server/app.py` 兼容 PyInstaller 冻结资源路径；`coco-agent.spec` + `scripts/build_exe.py` + `.github/workflows/release.yml` 在推送 `v*` tag 时自动测试、构建前端、打包并自检 exe，再发布到对应 GitHub Release（较大版本升级发版；仓库不提交二进制）。无头 CLI 仍通过 `uv run coco`，不再单独出 CLI exe。

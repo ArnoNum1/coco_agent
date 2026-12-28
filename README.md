@@ -225,7 +225,7 @@ Nothing under `.coco/` or `$COCO_HOME` should be committed. Model API keys never
 
 ## Project status & known limitations
 
-- **Status**: v0.4.0 is usable for real local projects. The release exe is for Windows x64 only and is not code-signed.
+- **Status**: v0.4.1 is usable for real local projects. The desktop app now uses the **CoCo_Agent** display brand (package, `coco` command, and exe filenames keep the `coco-agent` identifier). The release exe is for Windows x64 only and is not code-signed.
 - **UI language**: the web UI copy is currently Chinese only; this README is bilingual. An English UI is not done yet.
 - **Not yet implemented**: vector search (keyword search + read-by-id works), report export / budget controls, background auto-refresh of official model lists, cross-process config hot reload, session forks, image multimodal pipelines, and a full sandbox backend beyond presets / read-only pre-checks.
 - **Role relationships**: every role currently reports to coco; multi-level reporting hierarchies are not configurable yet.
@@ -247,7 +247,7 @@ uv run python scripts/build_exe.py
 # output: dist/vX.Y.Z/coco-agent-vX.Y.Z-windows-x64.exe
 ```
 
-Releases: bump versions in `pyproject.toml`, `src/coco/__init__.py`, and `web/package.json`, commit, then push a tag like `v0.4.0`. The GitHub Actions `Release` workflow runs tests, builds the frontend, packages and smoke-tests the exe, and attaches it to the GitHub Release. Binaries are never committed.
+Releases: bump versions in `pyproject.toml`, `src/coco/__init__.py`, and `web/package.json`, commit, then push a tag like `v0.4.1`. The GitHub Actions `Release` workflow runs tests, builds the frontend, packages and smoke-tests the exe, and attaches it to the GitHub Release. Binaries are never committed.
 
 ## Documentation
 

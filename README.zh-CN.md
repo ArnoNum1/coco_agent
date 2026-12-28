@@ -225,7 +225,7 @@ $COCO_HOME 或 ~/.coco/                # 全局模型配置（不会随工作空
 
 ## 项目状态与已知限制
 
-- **状态**：v0.4.0 已经可以用于真实的本地项目。发布版 exe 仅支持 Windows x64，且没有代码签名。
+- **状态**：v0.4.1 已经可以用于真实的本地项目。桌面端现在统一使用 **CoCo_Agent** 展示品牌（包名、`coco` 命令和 exe 文件名仍保留 `coco-agent` 标识）。发布版 exe 仅支持 Windows x64，且没有代码签名。
 - **界面语言**：Web 界面文案目前只有中文；本 README 提供中英双语。英文界面尚未完成。
 - **尚未实现**：向量检索（关键词检索 + 按 id 读取可用）、报告导出 / 预算控制、官方模型列表的后台自动刷新、跨进程配置热重载、会话 fork、图片多模态流水线，以及权限预设 / 只读前置检查之外的完整沙箱后端。
 - **岗位汇报关系**：目前所有岗位都向 coco 汇报，还不支持配置多级汇报层级。
@@ -247,7 +247,7 @@ uv run python scripts/build_exe.py
 # 输出：dist/vX.Y.Z/coco-agent-vX.Y.Z-windows-x64.exe
 ```
 
-发布流程：更新 `pyproject.toml`、`src/coco/__init__.py` 和 `web/package.json` 里的版本号，提交后推送形如 `v0.4.0` 的 tag。GitHub Actions 的 `Release` 工作流会运行测试、构建前端、打包并冒烟测试 exe，然后把它附加到 GitHub Release。二进制文件不会提交到仓库。
+发布流程：更新 `pyproject.toml`、`src/coco/__init__.py` 和 `web/package.json` 里的版本号，提交后推送形如 `v0.4.1` 的 tag。GitHub Actions 的 `Release` 工作流会运行测试、构建前端、打包并冒烟测试 exe，然后把它附加到 GitHub Release。二进制文件不会提交到仓库。
 
 ## 文档
 
