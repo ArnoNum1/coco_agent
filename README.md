@@ -134,7 +134,7 @@ Demo mode shows two seeded read-only tasks — one with a pending alignment card
 
 ### Windows desktop exe
 
-The latest GitHub Release (**v0.4.1**) still contains the previous group-room UI. The focused supervisor flow is on `main`; build it locally until the next release is published:
+**v0.5.0** packages the focused supervisor flow. A Windows exe can be built locally from `main`; the latest GitHub Release (**v0.4.1**) still contains the previous group-room UI until v0.5.0 is published:
 
 ```bash
 uv sync --extra desktop
@@ -146,7 +146,7 @@ The desktop exe is Windows x64 only and unsigned, so SmartScreen or antivirus so
 
 ## Project status & known limitations
 
-- **Current source** (`main`) is the focused supervisor flow with the CoCo_Agent display brand. **Latest Release**: v0.4.1 ships the previous group-room UI; the supervisor flow will be packaged in the next release.
+- **Version**: v0.5.0 is the focused supervisor flow with the CoCo_Agent display brand. **Latest GitHub Release**: v0.4.1 still ships the previous group-room UI; v0.5.0 has not been uploaded yet.
 - **Focused by design**: one supervisor and one active worker per task; no parallel workers, no multi-supervisor teams, no role-card or shared task-board UI. The legacy v0.4 group engine/APIs remain in the backend for compatibility and old tests, but the default web UI only exposes the supervisor flow.
 - **Fixed worker tool set**: read/write/edit/grep/git diff/git log/run tests/report. No arbitrary shell or network tools; `run_tests` runs pytest in the worker directory.
 - **UI language**: the web UI copy is currently Chinese only; this README is bilingual.

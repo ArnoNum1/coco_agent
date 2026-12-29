@@ -134,7 +134,7 @@ uv run coco start --demo --no-browser --port 8765
 
 ### Windows 桌面 exe
 
-GitHub 上最新的 Release（**v0.4.1**）里还是上一版群聊界面；新的主管流程目前在 `main` 分支源码里，可以先本地打包，等下一版正式发布 exe：
+**v0.5.0** 已包含新的主管流程，可本地打包 Windows exe；在正式上传前，GitHub 上最新的 Release（**v0.4.1**）里仍是上一版群聊界面：
 
 ```bash
 uv sync --extra desktop
@@ -146,7 +146,7 @@ uv run python scripts/build_exe.py
 
 ## 项目状态与已知限制
 
-- **当前源码**（`main`）是采用 CoCo_Agent 展示品牌的主管聚焦版；**最新 Release** v0.4.1 仍是上一版群聊界面，主管流程会在下一版打包发布。
+- **当前版本**：v0.5.0 是采用 CoCo_Agent 展示品牌的主管聚焦版；**最新 GitHub Release** v0.4.1 仍是上一版群聊界面，v0.5.0 尚未上传。
 - **有意做窄**：一个主管 + 每个任务一个执行工人；暂无并行多工人、多主管团队、岗位卡或共享任务板界面。v0.4 的旧群聊引擎/接口保留在后端用于兼容和旧测试，但默认 Web 界面只暴露主管流程。
 - **工人工具固定**：读文件/写文件/改文件/搜索/看 git 改动与提交记录/跑测试/汇报。没有任意 shell 或网络工具；`run_tests` 在工作目录里运行 pytest。
 - **界面语言**：Web 界面文案目前只有中文；本 README 提供中英双语。
