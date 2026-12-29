@@ -123,9 +123,7 @@ function AlignmentCard({
             </div>
           ) : null}
         </>
-      ) : (
-        <div className="sup-card-note">CoCo 会按这个方案派活；干完了会先用大白话向你汇报。</div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -295,7 +293,6 @@ function WorkerCard({
           )}
         </div>
       ) : null}
-      {worker.status === "stopped" ? <div className="sup-worker-line">老板叫停了；要改方案或继续，直接告诉 CoCo 就行。</div> : null}
       {worker.status === "failed" ? <div className="sup-worker-line danger">出错了：{worker.error || "未知错误"}</div> : null}
       {worker.status === "done" ? <div className="sup-worker-line">CoCo 正在把结果翻成大白话…</div> : null}
     </div>
@@ -337,7 +334,6 @@ function ApprovalCard({
           拒绝
         </button>
       </div>
-      <div className="sup-card-note">只允许这一次；拒绝后 worker 会换一种做法，或者把情况汇报给 CoCo。</div>
     </div>
   );
 }
@@ -350,15 +346,6 @@ function Welcome() {
       </div>
       <h2>我是 CoCo</h2>
       <p>你只管用大白话说要做什么。我先跟你把事对齐，你点「按这个做」之后，我再去派活；干完用人话向你汇报。</p>
-      <div className="sup-welcome-steps">
-        <span>① 你说目标</span>
-        <Icon name="chevR" size={11} />
-        <span>② 我出对齐卡</span>
-        <Icon name="chevR" size={11} />
-        <span>③ 你点“按这个做”</span>
-        <Icon name="chevR" size={11} />
-        <span>④ 我派活并汇报</span>
-      </div>
     </div>
   );
 }
@@ -635,13 +622,13 @@ export default function SupervisorApp() {
   const placeholder = demo
     ? "演示模式仅展示界面；配置模型后可体验完整对话。"
     : workerWorking
-      ? "worker 正在干活… 等它完成，或点上面的「停下」。"
+      ? "worker 正在干活…"
       : thinking
         ? "CoCo 正在想…"
         : task?.status === "done"
-          ? "这个任务完成了；直接输入新目标就会开一个新任务。"
+          ? "输入新目标开启新任务…"
           : !task || task.status === "aligning"
-            ? "跟 CoCo 说你想做什么……（Enter 发送，Shift+Enter 换行）"
+            ? "跟 CoCo 说你想做什么……"
             : task.status === "awaiting_approval"
               ? "还有要改的？直接告诉 CoCo……"
               : "还有别的要求？直接告诉 CoCo……";
@@ -657,10 +644,7 @@ export default function SupervisorApp() {
               <circle cx="17.4" cy="16.4" r="4.2" fill="#fbf6ee" fillOpacity=".78" stroke="#b85c38" strokeWidth="1.4" />
             </svg>
           </span>
-          <div>
-            <div className="sup-brand-name">CoCo_Agent</div>
-            <div className="sup-brand-sub">CoCo 协作</div>
-          </div>
+          <div className="sup-brand-name">CoCo_Agent</div>
         </div>
         <button
           className="sup-newbtn"
@@ -753,12 +737,9 @@ export default function SupervisorApp() {
               </span>
             </button>
           ))}
-          {state.tasks.length === 0 ? <div className="sup-notasks">还没有任务。在右边跟 CoCo 说点什么吧。</div> : null}
+          {state.tasks.length === 0 ? <div className="sup-notasks">还没有任务</div> : null}
         </div>
         <div className="sup-sidefoot">
-          <span className="sup-wsname" title={state.workspace.root || state.workspace.name}>
-            {demo ? "演示模式" : state.workspace.root || state.workspace.name}
-          </span>
           <button className="sup-iconbtn" type="button" aria-label="设置" title="CoCo 设置" onClick={openSettings}>
             <Icon name="settings" size={16} />
           </button>
@@ -786,13 +767,13 @@ export default function SupervisorApp() {
         {demo ? (
           <div className="sup-banner demo">
             <Icon name="info" size={14} />
-            <span>演示模式：只展示界面示例，不会调用模型或改文件；配置模型后可体验完整流程。</span>
+            <span>演示模式：仅展示界面，不会调用模型或改文件。</span>
           </div>
         ) : null}
         {!demo && !state.model_configured ? (
           <div className="sup-banner warn">
             <Icon name="alert" size={14} />
-            <span>还没有配置模型，CoCo 暂时没法说话。</span>
+            <span>还没有配置模型</span>
             <button className="sup-linkbtn" type="button" onClick={openModelSettings}>
               去配置模型
             </button>
@@ -804,9 +785,6 @@ export default function SupervisorApp() {
             <Welcome />
           ) : (
             <>
-              {task.messages.length === 0 && !task.thinking ? (
-                <div className="sup-empty-task">跟 CoCo 说说你想做什么吧。</div>
-              ) : null}
               {task.messages.map((m) =>
                 m.sender === "system" ? (
                   <div className="sup-sysline" key={m.id}>
@@ -932,7 +910,6 @@ export default function SupervisorApp() {
               {busy === "message" ? <span className="spin" /> : <Icon name="send" size={17} />}
             </button>
           </div>
-          <div className="sup-foot-hint">Enter 发送 · Shift+Enter 换行 · 你点头之前 CoCo 不会派活</div>
         </footer>
       </main>
 

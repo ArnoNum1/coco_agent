@@ -159,7 +159,7 @@ function ProviderCard({
       </div>
       <div className="sup-provmodels">
         {enabledModels.length === 0 ? (
-          <span className="tiny">还没有已启用的模型，点「编辑 / 重新获取模型」添加。</span>
+          <span className="tiny">还没有模型</span>
         ) : (
           enabledModels.map((m) => (
             <span className="sup-modelchip" key={m.id}>
@@ -250,7 +250,6 @@ function ProviderForm({
       ? activePreset.name
       : customName.trim();
   const savedStored = Boolean(provider && provider.key_source === "storage" && provider.has_key);
-  const envSource = Boolean(provider && ["env", "project_env", "home_env"].includes(provider.key_source || ""));
 
   const choosePreset = (presetIdValue: string) => {
     setPresetId(presetIdValue);
@@ -515,7 +514,7 @@ function ProviderForm({
       <div className="sup-pf-head">
         <div>
           <div className="sup-card-kicker">{provider ? "编辑服务商" : "添加服务商"}</div>
-          <div className="sup-pf-title">{provider ? provider.name : "按 3 步配好模型"}</div>
+          <div className="sup-pf-title">{provider ? provider.name : "配置服务商"}</div>
         </div>
         <button className="btn ghost sm" type="button" onClick={onCancel}>
           收起
@@ -538,7 +537,7 @@ function ProviderForm({
                   onClick={() => choosePreset(p.id)}
                 >
                   <span className="sup-presetname">{p.name}</span>
-                  <span className="sup-presetdesc">{configured ? "已配置" : protocolLabel(catalog, p.protocol)}</span>
+                  {configured ? <span className="sup-presetdesc">已配置</span> : null}
                 </button>
               );
             })}
@@ -548,10 +547,8 @@ function ProviderForm({
               onClick={() => choosePreset("custom")}
             >
               <span className="sup-presetname">自定义 / 其他</span>
-              <span className="sup-presetdesc">自己填接口地址</span>
             </button>
           </div>
-          {activePreset && activePreset.description ? <div className="sup-pf-hint">{activePreset.description}</div> : null}
         </div>
       ) : null}
 
@@ -580,9 +577,6 @@ function ProviderForm({
               onChange={(e) => setBaseUrl(e.target.value)}
               placeholder="https://api.minimax.cn/v1"
             />
-            <div className="sup-pf-hint">
-              OpenAI 兼容接口填到 <span className="mono">/v1</span> 这一层即可，例如 MiniMax M Plan：<span className="mono">https://api.minimax.cn/v1</span>
-            </div>
           </div>
           {isCustom ? (
             <div className="sup-pf-field">
@@ -639,13 +633,12 @@ function ProviderForm({
                     clearKey
                       ? "保存后会清除已保存的密钥"
                       : savedStored
-                        ? "输入新的 API Key（原密钥不会显示）"
-                        : "粘贴 API Key（只保存在本机，不会写进日志）"
+                        ? "输入新的 API Key"
+                        : "粘贴 API Key"
                   }
                 />
                 {clearKey ? (
                   <div className="sup-pf-hint warn">
-                    保存后会清除已保存密钥，并回退到环境变量（如果配置了）。
                     <button
                       className="sup-linkbtn"
                       type="button"
@@ -654,7 +647,7 @@ function ProviderForm({
                         setReplaceKey(false);
                       }}
                     >
-                      撤销
+                      撤销清除
                     </button>
                   </div>
                 ) : null}
@@ -672,22 +665,12 @@ function ProviderForm({
                     </button>
                   </div>
                 ) : null}
-                {envSource && !replaceKey && !clearKey ? (
-                  <div className="sup-pf-hint ok">
-                    已检测到环境变量凭证{provider?.api_key_env ? "：" + provider.api_key_env : ""}，留空会继续使用它。
-                  </div>
-                ) : null}
-                {!savedStored && !envSource ? (
-                  <div className="sup-pf-hint">
-                    只保存在本机；也可以留空改用环境变量{envRef ? " " + envRef : "（在下面高级选项里填）"}。
-                  </div>
-                ) : null}
               </>
             )}
           </div>
         </div>
         <details className="sup-mcfg-adv">
-          <summary>高级选项（一般不用改）</summary>
+          <summary>高级选项</summary>
           <div className="sup-pf-grid">
             <div className="sup-pf-field">
               <label htmlFor="sup-pf-env">环境变量名</label>
@@ -698,7 +681,6 @@ function ProviderForm({
                 onChange={(e) => setEnvRef(e.target.value)}
                 placeholder="例如 DEEPSEEK_API_KEY"
               />
-              <div className="sup-pf-hint">只存变量名，不存明文；已填 API Key 时优先使用已保存的 Key。</div>
             </div>
             {!isCustom && provider ? (
               <div className="sup-pf-field">
@@ -716,12 +698,10 @@ function ProviderForm({
           <button className="btn ghost" type="button" disabled={disabled || testing} onClick={() => void runDiscover()}>
             {testing ? "正在连接…" : "测试连接并获取模型"}
           </button>
-          <span className="sup-pf-hint">自动读取这个服务商的模型列表；也可以手动添加模型 ID。</span>
         </div>
         {discoverError ? (
           <div className="sup-pf-error">
             {discoverError}
-            {!testResult ? <span className="tiny">（有些服务商不支持自动列模型，直接在下面手动添加即可）</span> : null}
           </div>
         ) : null}
         {testResult && testResult.ok && rows.length > 0 ? (
@@ -770,7 +750,6 @@ function ProviderForm({
                   </label>
                 );
               })}
-              {visibleRows.length === 0 ? <div className="sup-pf-hint">没有匹配的模型，换个关键词试试。</div> : null}
             </div>
             <div className="sup-discover-actions">
               <button
@@ -785,9 +764,6 @@ function ProviderForm({
                     ? "全部添加（" + selectedRows.length + " 个）"
                     : "添加所选（" + selectedRows.length + " 个）"}
               </button>
-              {selectedRows.length > 0 && selectedRows.length < availableRows.length ? (
-                <span className="tiny">还有 {availableRows.length - selectedRows.length} 个未勾选</span>
-              ) : null}
             </div>
           </div>
         ) : null}
@@ -827,7 +803,7 @@ function ProviderForm({
           </div>
         ) : null}
         {draft.length === 0 ? (
-          <div className="sup-added-empty">还没有模型。先点上面的「测试连接并获取模型」，或手动填一个模型 ID。</div>
+          <div className="sup-added-empty">还没有模型</div>
         ) : (
           <div className="sup-added-list">
             {draft.map((m, idx) => {
@@ -904,7 +880,6 @@ function ProviderForm({
                             <input type="checkbox" checked={hasImage} disabled={disabled} onChange={() => toggleVision(idx)} />
                             支持多模态视觉（图片输入）
                           </label>
-                          <div className="sup-pf-hint">勾选后，这个模型会在模型列表和 CoCo / worker 设置里显示「视觉」标记。</div>
                         </div>
                         <div className="sup-pf-field wide">
                           <label htmlFor={"sup-model-effort-" + m.key}>思考强度档位（可选）</label>
@@ -913,11 +888,10 @@ function ProviderForm({
                             className="input mono"
                             value={m.reasoning_text}
                             disabled={disabled}
-                            placeholder="例如 low=low, medium=medium, high=high；留空表示不支持"
+                            placeholder="low=low, medium=medium, high=high"
                             onChange={(e) => updateDraft(idx, { reasoning_text: e.target.value })}
                           />
                           <div className="sup-pf-hint">
-                            按「档位名=接口值」用逗号分隔；档位名会出现在 CoCo / worker 的思考强度滑块里。留空则不显示滑块。
                             <button
                               className="sup-linkbtn"
                               type="button"
@@ -1083,7 +1057,6 @@ export function ModelSetupModal({
               ) : null}
             </div>
             <h3 className="modal-title">模型配置</h3>
-            <div className="tiny">选服务商、填 API Key、获取模型并选默认模型；其它的都可以用默认值。</div>
           </div>
           <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
             <Icon name="x" size={16} />
@@ -1093,7 +1066,7 @@ export function ModelSetupModal({
           {demo ? (
             <div className="sup-banner demo sup-model-demo">
               <Icon name="info" size={14} />
-              <span>演示模式：这里只展示配置界面，不会保存服务商或调用模型。</span>
+              <span>演示模式：仅展示界面，不会保存。</span>
             </div>
           ) : null}
 
@@ -1115,11 +1088,8 @@ export function ModelSetupModal({
                   ))}
                 </select>
               ) : (
-                <div className="sup-mcfg-emptytext">还没有可用的模型。点右上角「添加服务商」按 3 步开始配置。</div>
+                <div className="sup-mcfg-emptytext">还没有模型</div>
               )}
-              {enabledModels.length > 0 && !defaultVal ? (
-                <div className="sup-pf-hint warn">还没选默认模型，选一个之后 CoCo 和 worker 才能开始工作。</div>
-              ) : null}
             </div>
             {!editing ? (
               <button
@@ -1174,9 +1144,6 @@ export function ModelSetupModal({
             />
           ) : null}
 
-          {!editing && settings.providers.length > 0 ? (
-            <div className="sup-mcfg-foottip">CoCo 和 worker 默认都用上面的默认模型；也可以回到「CoCo 与干活方式」分别指定。</div>
-          ) : null}
         </div>
         <div className="modal-foot">
           <button className="btn ghost" type="button" onClick={onClose}>

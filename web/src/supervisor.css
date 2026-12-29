@@ -63,7 +63,7 @@
 .sup-tasktitle { font-size: 12.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
 .sup-tasksub { font-size: 10.5px; color: var(--muted); }
 .sup-notasks { padding: 12px 8px; font-size: 11.5px; color: var(--muted); line-height: 1.6; }
-.sup-sidefoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 4px 0; border-top: 1px solid var(--line2); }
+.sup-sidefoot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 9px 4px 0; border-top: 1px solid var(--line2); }
 .sup-wsname { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sup-iconbtn {
   width: 30px; height: 30px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;

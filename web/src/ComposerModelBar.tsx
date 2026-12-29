@@ -85,7 +85,6 @@ function AgentConfigPopover({
     <div className="sup-agentpop" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
       <div className="sup-agentpop-head">
         <div>
-          <div className="sup-card-kicker">当前工作空间</div>
           <div className="sup-agentpop-title">{title}</div>
         </div>
         <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
@@ -118,11 +117,7 @@ function AgentConfigPopover({
         />
         {levels.length > 1 ? (
           <EffortSlider levels={levels} value={effortValue} onChange={setEffort} disabled={demo || saving} />
-        ) : (
-          <div className="sup-effort-empty">
-            当前模型没有声明思考强度档位；可在「模型配置 → 调整」里给它添加档位。
-          </div>
-        )}
+        ) : null}
         {error ? <div className="sup-pf-error">{error}</div> : null}
       </div>
       <div className="sup-agentpop-foot">
@@ -154,7 +149,6 @@ function AgentConfigPopover({
           {saving ? "保存中…" : "应用"}
         </button>
       </div>
-      {demo ? <div className="sup-pf-hint">演示模式只展示界面，不能保存配置。</div> : null}
     </div>
   );
 }

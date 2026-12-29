@@ -41,7 +41,6 @@ export function WorkerDetailsModal({ worker, onClose }: { worker: SupWorker; onC
               worker 记录
               <span className={"sup-mini-badge " + worker.status}>{workerStatusLabel(worker.status)}</span>
             </h3>
-            <div className="tiny">这些是幕后细节，平时收起来不打扰老板；CoCo 会用大白话汇报。</div>
           </div>
           <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
             <Icon name="x" size={16} />
@@ -421,7 +420,6 @@ export function SupervisorSettingsModal({
             <div>
               <div className="modal-kicker">设置 · 项目</div>
               <h3 className="modal-title">CoCo 与干活方式</h3>
-              <div className="tiny">这些设置只影响当前工作空间，会固定注入 CoCo 和 worker 的提示词。</div>
             </div>
             <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
               <Icon name="x" size={16} />
@@ -438,7 +436,6 @@ export function SupervisorSettingsModal({
                 onChange={(e) => setPrefs(e.target.value)}
                 placeholder="比如：先说结论，少用术语；一次只问我一个问题。"
               />
-              <div className="tiny">每次对话都会带上这段要求；留空会用默认的大白话规则。</div>
             </div>
 
             <div className="sup-field">
@@ -454,7 +451,6 @@ export function SupervisorSettingsModal({
                   />
                   <div>
                     <div className="sup-mode-title">方案批准后放手做（推荐）</div>
-                    <div className="tiny">你点「按这个做」后 worker 直接干活；方案要变或危险操作才回来问你。</div>
                   </div>
                 </label>
                 <label className={"sup-modecard" + (mode === "ask_each" ? " active" : "")}>
@@ -467,7 +463,6 @@ export function SupervisorSettingsModal({
                   />
                   <div>
                     <div className="sup-mode-title">每一步动手都问我</div>
-                    <div className="tiny">worker 每次写文件、改文件、跑测试前，都要你点「允许一次」。</div>
                   </div>
                 </label>
               </div>
@@ -497,9 +492,7 @@ export function SupervisorSettingsModal({
                 <ModelCaps model={supModel} emptyLabel="还没有可用模型" />
                 {supLevels.length > 1 ? (
                   <EffortSlider levels={supLevels} value={supEffortValue} onChange={setSupervisorEffort} disabled={demo} />
-                ) : (
-                  <div className="sup-effort-empty">当前模型没有声明思考强度档位；可以在「模型配置 → 调整」里给它添加档位。</div>
-                )}
+                ) : null}
               </div>
               <div className="sup-agentcfg">
                 <div className="sup-field">
@@ -524,18 +517,14 @@ export function SupervisorSettingsModal({
                 <ModelCaps model={workerModelInfo} emptyLabel="还没有可用模型" />
                 {workerLevels.length > 1 ? (
                   <EffortSlider levels={workerLevels} value={workerEffortValue} onChange={setWorkerEffort} disabled={demo} />
-                ) : (
-                  <div className="sup-effort-empty">当前模型没有声明思考强度档位；可以在「模型配置 → 调整」里给它添加档位。</div>
-                )}
+                ) : null}
               </div>
             </div>
 
             <div className="sup-modelsetup">
               <div>
                 <div className="sup-mode-title">模型服务商与默认模型</div>
-                <div className="tiny">
-                  当前默认模型：{defaultModel || "未配置"}（服务商、API Key、模型探测在模型配置里）
-                </div>
+                <div className="tiny">默认模型：{defaultModel || "未配置"}</div>
               </div>
               <button className="btn ghost sm" type="button" onClick={onOpenModelSettings}>
                 打开模型配置
@@ -543,7 +532,6 @@ export function SupervisorSettingsModal({
             </div>
           </div>
           <div className="modal-foot">
-            {demo ? <span className="tiny sup-foot-note">演示模式仅展示界面，保存不可用。</span> : null}
             <button className="btn ghost" type="button" onClick={onClose}>
               取消
             </button>
@@ -615,7 +603,6 @@ export function AddWorkspaceModal({
           <div>
             <div className="modal-kicker">工作空间 · 新建</div>
             <h3 className="modal-title">开启新工作空间</h3>
-            <div className="tiny">填一个项目文件夹；目录不存在会自动创建，没有 .coco 会自动初始化，开启后会切换到新工作空间。</div>
           </div>
           <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
             <Icon name="x" size={16} />
@@ -638,7 +625,6 @@ export function AddWorkspaceModal({
                 }
               }}
             />
-            <div className="tiny">支持绝对路径，也可以用 ~ 开头；同一个文件夹不会重复添加。</div>
           </div>
           <div className="sup-field">
             <label htmlFor="sup-ws-name">显示名称（可选）</label>
