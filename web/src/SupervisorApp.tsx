@@ -341,8 +341,34 @@ function ApprovalCard({
 function Welcome() {
   return (
     <div className="sup-welcome">
-      <div className="sup-welcome-avatar">
-        <Avatar text="C" color="#b85c38" />
+      <div className="sup-welcome-art" aria-hidden="true">
+        <svg viewBox="0 0 480 190" role="presentation">
+          <defs>
+            <filter id="sup-art-shadow" x="-20%" y="-20%" width="140%" height="160%">
+              <feDropShadow dx="0" dy="10" stdDeviation="10" floodColor="#2a1912" floodOpacity="0.16" />
+            </filter>
+            <clipPath id="sup-art-lens">
+              <circle cx="128" cy="102" r="54" />
+            </clipPath>
+          </defs>
+          <line x1="24" y1="102" x2="465" y2="102" stroke="#b4492f" strokeWidth="1.5" />
+          <rect x="15" y="97.5" width="9" height="9" rx="1" fill="#b4492f" />
+          <rect x="456" y="97.5" width="9" height="9" rx="1" fill="#b4492f" />
+          <circle cx="128" cy="102" r="54" fill="#b4492f" />
+          <circle cx="184" cy="102" r="54" fill="#e9c9bb" fillOpacity="0.86" clipPath="url(#sup-art-lens)" />
+          <circle cx="184" cy="102" r="54" fill="none" stroke="#b4492f" strokeWidth="1.6" />
+          <circle cx="72" cy="48" r="7.5" fill="#5c8267" />
+          <g filter="url(#sup-art-shadow)">
+            <rect x="306" y="34" width="128" height="126" rx="24" fill="#fbf9f2" />
+          </g>
+          <rect x="326" y="58" width="66" height="8" rx="4" fill="#2a1912" />
+          <rect x="326" y="78" width="88" height="8" rx="4" fill="#e4dacb" />
+          <rect x="326" y="96" width="76" height="8" rx="4" fill="#e4dacb" />
+          <rect x="326" y="114" width="50" height="8" rx="4" fill="#e4dacb" />
+          <rect x="326" y="132" width="46" height="14" rx="7" fill="#b4492f" />
+          <circle cx="412" cy="62" r="4.5" fill="#5c8267" />
+          <circle cx="412" cy="78" r="4.5" fill="#2a1912" />
+        </svg>
       </div>
       <h2>我是 CoCo</h2>
       <p>你只管用大白话说要做什么。我先跟你把事对齐，你点「按这个做」之后，我再去派活；干完用人话向你汇报。</p>
@@ -638,10 +664,11 @@ export default function SupervisorApp() {
       <aside className="sup-side">
         <div className="sup-brand">
           <span className="sup-logo" aria-hidden="true">
-            <svg viewBox="0 0 28 28" width="26" height="26">
-              <rect x="2" y="2" width="24" height="24" rx="8" fill="#b85c38" />
-              <circle cx="11" cy="12" r="4.2" fill="#fbf6ee" />
-              <circle cx="17.4" cy="16.4" r="4.2" fill="#fbf6ee" fillOpacity=".78" stroke="#b85c38" strokeWidth="1.4" />
+            <svg viewBox="0 0 32 32" width="32" height="32">
+              <rect width="32" height="32" rx="9" fill="#fbf9f2" />
+              <rect x="7" y="9" width="18" height="4" rx="2" fill="#b4492f" />
+              <rect x="7" y="14.5" width="18" height="4" rx="2" fill="#2a1912" />
+              <rect x="7" y="20" width="18" height="4" rx="2" fill="#5c8267" />
             </svg>
           </span>
           <div className="sup-brand-name">CoCo_Agent</div>
@@ -792,7 +819,7 @@ export default function SupervisorApp() {
                   </div>
                 ) : (
                   <div className={"sup-msg " + m.sender} key={m.id}>
-                    {m.sender === "supervisor" ? <Avatar text="C" color="#b85c38" /> : null}
+                    {m.sender === "supervisor" ? <Avatar text="C" color="#b4492f" /> : null}
                     <div className="sup-bubble">
                       {m.sender === "supervisor" ? <MarkdownView text={m.text} /> : <span className="sup-boss-text">{m.text}</span>}
                       <span className="sup-msg-time">{fmtClock(m.ts)}</span>
@@ -866,7 +893,7 @@ export default function SupervisorApp() {
 
               {state.thinking || (thinking && busy !== null) ? (
                 <div className="sup-msg supervisor">
-                  <Avatar text="C" color="#b85c38" />
+                  <Avatar text="C" color="#b4492f" />
                   <div className="sup-bubble sup-thinking-bubble">
                     <span className="spin" /> {worker && worker.status === "done" && !result && !card ? "CoCo 正在整理结果…" : "CoCo 正在想…"}
                   </div>
