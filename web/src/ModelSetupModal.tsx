@@ -166,7 +166,7 @@ function ProviderCard({
               {m.display_name || m.id}
               <em>{fmtCtx(m.context_window)}</em>
               {(m.input_modalities || []).includes("image") ? <i title="支持多模态视觉（图片输入）">视觉</i> : null}
-              {Object.keys(m.reasoning_efforts || {}).length > 0 ? <i title="可在主管/工人设置里调节思考强度">思考强度 {Object.keys(m.reasoning_efforts || {}).length} 档</i> : null}
+              {Object.keys(m.reasoning_efforts || {}).length > 0 ? <i title="可在 CoCo / worker 设置里调节思考强度">思考强度 {Object.keys(m.reasoning_efforts || {}).length} 档</i> : null}
             </span>
           ))
         )}
@@ -904,7 +904,7 @@ function ProviderForm({
                             <input type="checkbox" checked={hasImage} disabled={disabled} onChange={() => toggleVision(idx)} />
                             支持多模态视觉（图片输入）
                           </label>
-                          <div className="sup-pf-hint">勾选后，这个模型会在模型列表和主管/工人设置里显示「视觉」标记。</div>
+                          <div className="sup-pf-hint">勾选后，这个模型会在模型列表和 CoCo / worker 设置里显示「视觉」标记。</div>
                         </div>
                         <div className="sup-pf-field wide">
                           <label htmlFor={"sup-model-effort-" + m.key}>思考强度档位（可选）</label>
@@ -917,7 +917,7 @@ function ProviderForm({
                             onChange={(e) => updateDraft(idx, { reasoning_text: e.target.value })}
                           />
                           <div className="sup-pf-hint">
-                            按「档位名=接口值」用逗号分隔；档位名会出现在主管/工人的思考强度滑块里。留空则不显示滑块。
+                            按「档位名=接口值」用逗号分隔；档位名会出现在 CoCo / worker 的思考强度滑块里。留空则不显示滑块。
                             <button
                               className="sup-linkbtn"
                               type="button"
@@ -1118,7 +1118,7 @@ export function ModelSetupModal({
                 <div className="sup-mcfg-emptytext">还没有可用的模型。点右上角「添加服务商」按 3 步开始配置。</div>
               )}
               {enabledModels.length > 0 && !defaultVal ? (
-                <div className="sup-pf-hint warn">还没选默认模型，选一个之后主管和工人才能开始工作。</div>
+                <div className="sup-pf-hint warn">还没选默认模型，选一个之后 CoCo 和 worker 才能开始工作。</div>
               ) : null}
             </div>
             {!editing ? (
@@ -1175,7 +1175,7 @@ export function ModelSetupModal({
           ) : null}
 
           {!editing && settings.providers.length > 0 ? (
-            <div className="sup-mcfg-foottip">主管和工人默认都用上面的默认模型；也可以回到「主管与干活方式」分别指定。</div>
+            <div className="sup-mcfg-foottip">CoCo 和 worker 默认都用上面的默认模型；也可以回到「CoCo 与干活方式」分别指定。</div>
           ) : null}
         </div>
         <div className="modal-foot">

@@ -114,7 +114,7 @@ function AlignmentCard({
               />
               <div className="sup-feedback-actions">
                 <button className="btn primary sm" type="button" disabled={disabled || !text.trim()} onClick={() => void submit()}>
-                  发给主管
+                  发给 CoCo
                 </button>
                 <button className="btn ghost sm" type="button" onClick={() => setOpen(false)}>
                   先不改
@@ -124,7 +124,7 @@ function AlignmentCard({
           ) : null}
         </>
       ) : (
-        <div className="sup-card-note">主管会按这个方案派活；干完了会先用大白话向你汇报。</div>
+        <div className="sup-card-note">CoCo 会按这个方案派活；干完了会先用大白话向你汇报。</div>
       )}
     </div>
   );
@@ -220,7 +220,7 @@ function ResultCard({
               />
               <div className="sup-feedback-actions">
                 <button className="btn primary sm" type="button" disabled={disabled || !text.trim()} onClick={() => void submit()}>
-                  让主管返工
+                  让 CoCo 返工
                 </button>
                 <button className="btn ghost sm" type="button" onClick={() => setOpen(false)}>
                   先不返工
@@ -259,12 +259,12 @@ function WorkerCard({
   const working = worker.status === "working";
   const title =
     worker.status === "working"
-      ? "执行工人正在干活"
+      ? "worker 正在干活"
       : worker.status === "stopped"
-        ? "执行工人已停止"
+        ? "worker 已停止"
         : worker.status === "failed"
-          ? "执行工人执行失败"
-          : "工人已经干完了";
+          ? "worker 执行失败"
+          : "worker 已经干完了";
   return (
     <div className={"sup-worker-card " + worker.status}>
       <div className="sup-worker-head">
@@ -291,13 +291,13 @@ function WorkerCard({
               最近动作：{toolLabel(latest.tool)} {latest.args ? "· " + latest.args : ""}
             </>
           ) : (
-            "工人刚开始，正在读代码…"
+            "worker 刚开始，正在读代码…"
           )}
         </div>
       ) : null}
-      {worker.status === "stopped" ? <div className="sup-worker-line">老板叫停了；要改方案或继续，直接告诉主管就行。</div> : null}
+      {worker.status === "stopped" ? <div className="sup-worker-line">老板叫停了；要改方案或继续，直接告诉 CoCo 就行。</div> : null}
       {worker.status === "failed" ? <div className="sup-worker-line danger">出错了：{worker.error || "未知错误"}</div> : null}
-      {worker.status === "done" ? <div className="sup-worker-line">主管正在把结果翻成大白话…</div> : null}
+      {worker.status === "done" ? <div className="sup-worker-line">CoCo 正在把结果翻成大白话…</div> : null}
     </div>
   );
 }
@@ -319,8 +319,8 @@ function ApprovalCard({
     <div className="sup-card approval-card">
       <div className="sup-card-head">
         <div>
-          <div className="sup-card-kicker">工人申请动手 · 等你点头</div>
-          <div className="sup-card-title">工人想执行一步操作</div>
+          <div className="sup-card-kicker">worker 申请动手 · 等你点头</div>
+          <div className="sup-card-title">worker 想执行一步操作</div>
         </div>
         <span className="sup-badge pending">待你批准</span>
       </div>
@@ -337,7 +337,7 @@ function ApprovalCard({
           拒绝
         </button>
       </div>
-      <div className="sup-card-note">只允许这一次；拒绝后工人会换一种做法，或者把情况汇报给主管。</div>
+      <div className="sup-card-note">只允许这一次；拒绝后 worker 会换一种做法，或者把情况汇报给 CoCo。</div>
     </div>
   );
 }
@@ -346,9 +346,9 @@ function Welcome() {
   return (
     <div className="sup-welcome">
       <div className="sup-welcome-avatar">
-        <Avatar text="管" color="#b85c38" />
+        <Avatar text="C" color="#b85c38" />
       </div>
-      <h2>我是你的项目主管</h2>
+      <h2>我是 CoCo</h2>
       <p>你只管用大白话说要做什么。我先跟你把事对齐，你点「按这个做」之后，我再去派活；干完用人话向你汇报。</p>
       <div className="sup-welcome-steps">
         <span>① 你说目标</span>
@@ -635,16 +635,16 @@ export default function SupervisorApp() {
   const placeholder = demo
     ? "演示模式仅展示界面；配置模型后可体验完整对话。"
     : workerWorking
-      ? "工人正在干活… 等它完成，或点上面的「停下」。"
+      ? "worker 正在干活… 等它完成，或点上面的「停下」。"
       : thinking
-        ? "主管正在想…"
+        ? "CoCo 正在想…"
         : task?.status === "done"
           ? "这个任务完成了；直接输入新目标就会开一个新任务。"
           : !task || task.status === "aligning"
-            ? "跟主管说你想做什么……（Enter 发送，Shift+Enter 换行）"
+            ? "跟 CoCo 说你想做什么……（Enter 发送，Shift+Enter 换行）"
             : task.status === "awaiting_approval"
-              ? "还有要改的？直接告诉主管……"
-              : "还有别的要求？直接告诉主管……";
+              ? "还有要改的？直接告诉 CoCo……"
+              : "还有别的要求？直接告诉 CoCo……";
 
   return (
     <div className="sup-page">
@@ -659,9 +659,21 @@ export default function SupervisorApp() {
           </span>
           <div>
             <div className="sup-brand-name">CoCo_Agent</div>
-            <div className="sup-brand-sub">主管式协作</div>
+            <div className="sup-brand-sub">CoCo 协作</div>
           </div>
         </div>
+        <button
+          className="sup-newbtn"
+          type="button"
+          disabled={demo || busy !== null}
+          title="开启新工作空间"
+          onClick={() => {
+            setWorkspaceMenuOpen(false);
+            setAddWorkspaceOpen(true);
+          }}
+        >
+          <Icon name="plus" size={14} /> 新任务
+        </button>
         <div className="sup-wsbar">
           <button
             className="sup-wspicker"
@@ -683,20 +695,6 @@ export default function SupervisorApp() {
               </span>
             ) : null}
           </button>
-          {!demo ? (
-            <button
-              className="sup-iconbtn sup-wsadd"
-              type="button"
-              aria-label="新增工作空间"
-              title="新增工作空间"
-              onClick={() => {
-                setWorkspaceMenuOpen(false);
-                setAddWorkspaceOpen(true);
-              }}
-            >
-              <Icon name="plus" size={15} />
-            </button>
-          ) : null}
           {workspaceMenuOpen && !demo ? (
             <>
               <div className="sup-wsbackdrop" onClick={() => setWorkspaceMenuOpen(false)} />
@@ -736,9 +734,6 @@ export default function SupervisorApp() {
             </>
           ) : null}
         </div>
-        <button className="sup-newbtn" type="button" disabled={demo || busy !== null || thinking} onClick={() => void run("new", () => supApi.newTask())}>
-          <Icon name="plus" size={14} /> 新任务
-        </button>
         <div className="sup-tasklist" aria-label="历史任务">
           {state.tasks.map((t) => (
             <button
@@ -758,13 +753,13 @@ export default function SupervisorApp() {
               </span>
             </button>
           ))}
-          {state.tasks.length === 0 ? <div className="sup-notasks">还没有任务。在右边跟主管说点什么吧。</div> : null}
+          {state.tasks.length === 0 ? <div className="sup-notasks">还没有任务。在右边跟 CoCo 说点什么吧。</div> : null}
         </div>
         <div className="sup-sidefoot">
           <span className="sup-wsname" title={state.workspace.root || state.workspace.name}>
             {demo ? "演示模式" : state.workspace.root || state.workspace.name}
           </span>
-          <button className="sup-iconbtn" type="button" aria-label="设置" title="主管设置" onClick={openSettings}>
+          <button className="sup-iconbtn" type="button" aria-label="设置" title="CoCo 设置" onClick={openSettings}>
             <Icon name="settings" size={16} />
           </button>
         </div>
@@ -777,12 +772,12 @@ export default function SupervisorApp() {
             {task ? <StatusPill status={task.status} /> : null}
             {state.thinking ? (
               <span className="sup-thinking">
-                <span className="spin" /> 主管思考中
+                <span className="spin" /> CoCo 思考中
               </span>
             ) : null}
             {workerWorking ? (
               <span className="sup-thinking">
-                <span className="spin" /> 工人干活中
+                <span className="spin" /> worker 干活中
               </span>
             ) : null}
           </div>
@@ -797,20 +792,20 @@ export default function SupervisorApp() {
         {!demo && !state.model_configured ? (
           <div className="sup-banner warn">
             <Icon name="alert" size={14} />
-            <span>还没有配置模型，主管暂时没法说话。</span>
+            <span>还没有配置模型，CoCo 暂时没法说话。</span>
             <button className="sup-linkbtn" type="button" onClick={openModelSettings}>
               去配置模型
             </button>
           </div>
         ) : null}
 
-        <section className="sup-chat" ref={chatRef} aria-label="老板与主管对话">
+        <section className="sup-chat" ref={chatRef} aria-label="老板与 CoCo 对话">
           {!task ? (
             <Welcome />
           ) : (
             <>
               {task.messages.length === 0 && !task.thinking ? (
-                <div className="sup-empty-task">跟主管说说你想做什么吧。</div>
+                <div className="sup-empty-task">跟 CoCo 说说你想做什么吧。</div>
               ) : null}
               {task.messages.map((m) =>
                 m.sender === "system" ? (
@@ -819,7 +814,7 @@ export default function SupervisorApp() {
                   </div>
                 ) : (
                   <div className={"sup-msg " + m.sender} key={m.id}>
-                    {m.sender === "supervisor" ? <Avatar text="管" color="#b85c38" /> : null}
+                    {m.sender === "supervisor" ? <Avatar text="C" color="#b85c38" /> : null}
                     <div className="sup-bubble">
                       {m.sender === "supervisor" ? <MarkdownView text={m.text} /> : <span className="sup-boss-text">{m.text}</span>}
                       <span className="sup-msg-time">{fmtClock(m.ts)}</span>
@@ -854,7 +849,7 @@ export default function SupervisorApp() {
                   blocked={blocked}
                   onStop={() => {
                     if (!task) return;
-                    void run("stop", () => supApi.stop(task.id), "已停止执行工人");
+                    void run("stop", () => supApi.stop(task.id), "已停止 worker");
                   }}
                   onDetails={() => setDetailsOpen(true)}
                 />
@@ -893,9 +888,9 @@ export default function SupervisorApp() {
 
               {state.thinking || (thinking && busy !== null) ? (
                 <div className="sup-msg supervisor">
-                  <Avatar text="管" color="#b85c38" />
+                  <Avatar text="C" color="#b85c38" />
                   <div className="sup-bubble sup-thinking-bubble">
-                    <span className="spin" /> {worker && worker.status === "done" && !result && !card ? "主管正在整理结果…" : "主管正在想…"}
+                    <span className="spin" /> {worker && worker.status === "done" && !result && !card ? "CoCo 正在整理结果…" : "CoCo 正在想…"}
                   </div>
                 </div>
               ) : null}
@@ -937,7 +932,7 @@ export default function SupervisorApp() {
               {busy === "message" ? <span className="spin" /> : <Icon name="send" size={17} />}
             </button>
           </div>
-          <div className="sup-foot-hint">Enter 发送 · Shift+Enter 换行 · 你点头之前主管不会派活</div>
+          <div className="sup-foot-hint">Enter 发送 · Shift+Enter 换行 · 你点头之前 CoCo 不会派活</div>
         </footer>
       </main>
 

@@ -60,7 +60,7 @@ function AgentConfigPopover({
   const levels = effortLevels(info);
   const effortValue = normalizeEffort(info, effort);
   const options = modelOptions(models, model);
-  const title = role === "supervisor" ? "主管模型" : "工人模型";
+  const title = role === "supervisor" ? "CoCo 模型" : "worker 模型";
 
   const apply = async () => {
     if (demo || saving) return;
@@ -188,10 +188,10 @@ export function ComposerModelBar({
         className={"sup-agentpill" + (openRole === "supervisor" ? " open" : "")}
         type="button"
         onClick={() => setOpenRole(openRole === "supervisor" ? null : "supervisor")}
-        title="调整主管模型与思考强度"
+        title="调整 CoCo 模型与思考强度"
         aria-expanded={openRole === "supervisor"}
       >
-        <span className="sup-agentpill-role">主管</span>
+        <span className="sup-agentpill-role">CoCo</span>
         <span className="sup-agentpill-model">{supName}</span>
         <span className="sup-agentpill-effort">{supEffort}</span>
         <span className={"sup-agentpill-chev" + (openRole === "supervisor" ? " open" : "")}>
@@ -202,10 +202,10 @@ export function ComposerModelBar({
         className={"sup-agentpill" + (openRole === "worker" ? " open" : "")}
         type="button"
         onClick={() => setOpenRole(openRole === "worker" ? null : "worker")}
-        title="调整工人模型与思考强度"
+        title="调整 worker 模型与思考强度"
         aria-expanded={openRole === "worker"}
       >
-        <span className="sup-agentpill-role worker">工人</span>
+        <span className="sup-agentpill-role worker">worker</span>
         <span className="sup-agentpill-model">{workerName}</span>
         <span className="sup-agentpill-effort">{workerEffort}</span>
         <span className={"sup-agentpill-chev" + (openRole === "worker" ? " open" : "")}>

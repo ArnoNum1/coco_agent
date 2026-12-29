@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { errText } from "./format";
 import { Icon } from "./icons";
@@ -38,10 +38,10 @@ export function WorkerDetailsModal({ worker, onClose }: { worker: SupWorker; onC
           <div>
             <div className="modal-kicker">干活详情 · 幕后过程</div>
             <h3 className="modal-title">
-              执行工人记录
+              worker 记录
               <span className={"sup-mini-badge " + worker.status}>{workerStatusLabel(worker.status)}</span>
             </h3>
-            <div className="tiny">这些是幕后细节，平时收起来不打扰老板；主管会在群里用大白话汇报。</div>
+            <div className="tiny">这些是幕后细节，平时收起来不打扰老板；CoCo 会用大白话汇报。</div>
           </div>
           <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
             <Icon name="x" size={16} />
@@ -80,7 +80,7 @@ export function WorkerDetailsModal({ worker, onClose }: { worker: SupWorker; onC
           {report ? (
             <div className="sup-detail-grid">
               <div className="sup-detail-block">
-                <div className="sup-detail-label">工人自述 · 做了什么</div>
+                <div className="sup-detail-label">worker 自述 · 做了什么</div>
                 <div className="sup-detail-text">{report.summary || "（无）"}</div>
               </div>
               <div className="sup-detail-block">
@@ -242,11 +242,27 @@ export function EffortSlider({
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
-  if (levels.length <= 1) return null;
+  const [pulsing, setPulsing] = useState(false);
+  const pulseTimer = useRef<number | null>(null);
+  const firstRun = useRef(true);
   const found = levels.findIndex((l) => l.key === value);
   const idx = found >= 0 ? found : 0;
   const pct = levels.length > 1 ? (idx / (levels.length - 1)) * 100 : 0;
-  const active = levels[idx];
+  const active = levels[idx] || { key: "", label: "" };
+  useEffect(() => {
+    if (levels.length <= 1) return;
+    if (firstRun.current) {
+      firstRun.current = false;
+      return;
+    }
+    setPulsing(true);
+    if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
+    pulseTimer.current = window.setTimeout(() => setPulsing(false), 900);
+    return () => {
+      if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
+    };
+  }, [idx, levels.length]);
+  if (levels.length <= 1) return null;
   const pickAt = (clientX: number) => {
     const el = trackRef.current;
     if (!el || disabled) return;
@@ -288,10 +304,24 @@ export function EffortSlider({
     }
   };
   return (
-    <div className={"sup-effort" + (dragging ? " dragging" : "") + (disabled ? " disabled" : "")}>
+    <div className={"sup-effort" + (dragging ? " dragging" : "") + (pulsing ? " pulsing" : "") + (disabled ? " disabled" : "")}>
       <div className="sup-effort-head">
-        <span className="sup-effort-title">思考强度</span>
-        <span className="sup-effort-value">
+        <span className="sup-effort-headleft">
+          <span className="sup-effort-title">思考强度</span>
+          <span className={"sup-effort-meter" + (pulsing ? " pulse" : "")} aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => {
+              const lit = idx > 0 && i < Math.ceil((idx / (levels.length - 1)) * 4);
+              return (
+                <i
+                  key={i}
+                  className={lit ? "on" : ""}
+                  style={{ height: 4 + i * 2 + "px", animationDelay: i * 55 + "ms" }}
+                />
+              );
+            })}
+          </span>
+        </span>
+        <span className="sup-effort-value" key={active.key + "-" + idx}>
           {active.label}
           {active.key && active.label !== active.key ? " · " + active.key : ""}
         </span>
@@ -314,6 +344,12 @@ export function EffortSlider({
       >
         <div className="sup-effort-rail" />
         <div className="sup-effort-fill" style={{ width: pct + "%" }} />
+        {pulsing ? (
+          <>
+            <span key={"shine-" + idx} className="sup-effort-shine" style={{ width: pct + "%" }} />
+            <span key={"ripple-" + idx} className="sup-effort-ripple" style={{ left: pct + "%" }} />
+          </>
+        ) : null}
         <div className="sup-effort-knob" style={{ left: pct + "%" }}>
           <span className="sup-effort-bubble">{active.label}</span>
         </div>
@@ -375,7 +411,7 @@ export function SupervisorSettingsModal({
         className="modal"
         role="dialog"
         aria-modal="true"
-        aria-label="主管设置"
+        aria-label="CoCo 设置"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
@@ -384,8 +420,8 @@ export function SupervisorSettingsModal({
           <div className="modalhead">
             <div>
               <div className="modal-kicker">设置 · 项目</div>
-              <h3 className="modal-title">主管与干活方式</h3>
-              <div className="tiny">这些设置只影响当前工作空间，会固定注入主管和工人的提示词。</div>
+              <h3 className="modal-title">CoCo 与干活方式</h3>
+              <div className="tiny">这些设置只影响当前工作空间，会固定注入 CoCo 和 worker 的提示词。</div>
             </div>
             <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
               <Icon name="x" size={16} />
@@ -418,7 +454,7 @@ export function SupervisorSettingsModal({
                   />
                   <div>
                     <div className="sup-mode-title">方案批准后放手做（推荐）</div>
-                    <div className="tiny">你点「按这个做」后工人直接干活；方案要变或危险操作才回来问你。</div>
+                    <div className="tiny">你点「按这个做」后 worker 直接干活；方案要变或危险操作才回来问你。</div>
                   </div>
                 </label>
                 <label className={"sup-modecard" + (mode === "ask_each" ? " active" : "")}>
@@ -431,7 +467,7 @@ export function SupervisorSettingsModal({
                   />
                   <div>
                     <div className="sup-mode-title">每一步动手都问我</div>
-                    <div className="tiny">工人每次写文件、改文件、跑测试前，都要你点「允许一次」。</div>
+                    <div className="tiny">worker 每次写文件、改文件、跑测试前，都要你点「允许一次」。</div>
                   </div>
                 </label>
               </div>
@@ -440,7 +476,7 @@ export function SupervisorSettingsModal({
             <div className="sup-modelrow">
               <div className="sup-agentcfg">
                 <div className="sup-field">
-                  <label htmlFor="sup-sup-model">主管模型</label>
+                  <label htmlFor="sup-sup-model">CoCo 模型</label>
                   <select
                     id="sup-sup-model"
                     className="input"
@@ -467,7 +503,7 @@ export function SupervisorSettingsModal({
               </div>
               <div className="sup-agentcfg">
                 <div className="sup-field">
-                  <label htmlFor="sup-worker-model">工人模型</label>
+                  <label htmlFor="sup-worker-model">worker 模型</label>
                   <select
                     id="sup-worker-model"
                     className="input"
@@ -569,7 +605,7 @@ export function AddWorkspaceModal({
       className="modal"
       role="dialog"
       aria-modal="true"
-      aria-label="新增工作空间"
+      aria-label="开启新工作空间"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -577,9 +613,9 @@ export function AddWorkspaceModal({
       <div className="modalcard sup-wsmodal">
         <div className="modalhead">
           <div>
-            <div className="modal-kicker">工作空间 · 新增</div>
-            <h3 className="modal-title">新增工作空间</h3>
-            <div className="tiny">填一个项目文件夹；目录不存在会自动创建，没有 .coco 会自动初始化。</div>
+            <div className="modal-kicker">工作空间 · 新建</div>
+            <h3 className="modal-title">开启新工作空间</h3>
+            <div className="tiny">填一个项目文件夹；目录不存在会自动创建，没有 .coco 会自动初始化，开启后会切换到新工作空间。</div>
           </div>
           <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
             <Icon name="x" size={16} />
@@ -627,7 +663,7 @@ export function AddWorkspaceModal({
             取消
           </button>
           <button className="btn primary" type="button" disabled={saving || !path.trim()} onClick={() => void submit()}>
-            {saving ? "正在添加…" : "添加并切换"}
+            {saving ? "正在开启…" : "开启并切换"}
           </button>
         </div>
       </div>

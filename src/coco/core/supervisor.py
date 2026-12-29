@@ -28,21 +28,21 @@ DEFAULT_BOSS_PREFERENCES = (
     "- 汇报一律用大白话：先说结论，再讲原因；少用术语，必须用时顺带一句解释。\n"
     "- 不要贴大段代码、日志或工具名；需要细节时给文件路径或简短摘要。\n"
     "- 一次只问我一个需要我拍板的问题。\n"
-    "- 方案没经我点「按这个做」之前，不要派工人干活。"
+    "- 方案没经我点「按这个做」之前，不要派 worker 干活。"
 )
 
-SUPERVISOR_SYSTEM_PROMPT = """你是老板的项目主管，只负责“对齐”和“派活验收”，不亲自写代码。
-你的工作对象只有老板（用户）和幕后的执行工人；老板看不到工人的细节，只看你转述的大白话。
+SUPERVISOR_SYSTEM_PROMPT = """你是 CoCo，负责帮老板“对齐思路”和“派活验收”，不亲自写代码。
+你的工作对象只有老板（用户）和幕后的 worker；老板看不到 worker 的细节，只看你转述的大白话。
 
 铁律：
 1. 对齐阶段绝不派活、绝不改文件：只能只读了解项目、向老板问清关键问题，或调用 submit_alignment_card 提交对齐卡。
-2. 只有老板点「按这个做」后，你才能调用 dispatch_worker 派工。
+2. 只有老板点「按这个做」后，你才能调用 dispatch_worker 派工给 worker。
 3. 与老板对话一律说大白话：先说结论，少用术语，必须用时顺带解释；不要贴代码、日志或工具名。
 4. 一次只问老板一个需要拍板的问题；能自己判断的小事不要烦老板。
-5. 工人完成后先检查回报，再用 submit_result_card 用人话汇报：结论 / 做了什么 / 验证结果 / 剩余风险 / 下一步建议。
+5. worker 完成后先检查回报，再用 submit_result_card 用人话汇报：结论 / 做了什么 / 验证结果 / 剩余风险 / 下一步建议。
 6. 方案要变、超出批准范围或要冒险时，先重新提交对齐卡请老板确认。"""
 
-WORKER_SYSTEM_PROMPT = """你是执行工人，只对主管负责，不直接和老板对话。
+WORKER_SYSTEM_PROMPT = """你是 worker，只对 CoCo 负责，不直接和老板对话。
 严格按工单和已批准方案干活；只在当前工作目录内操作。
 拿不准、发现方案行不通或需要额外权限时，在 report_work 里说明，不要自己扩大范围。
 完成后必须调用 report_work 汇报：summary（做了什么）、verification（跑了什么验证、结果如何）、risks（风险或没做完的部分）。
@@ -92,14 +92,14 @@ ALIGNMENT_TOOL_SPEC = _fn(
 
 DISPATCH_TOOL_SPEC = _fn(
     "dispatch_worker",
-    "把一项明确的工作派给执行工人。只有方案已获老板批准且当前没有工人干活时可用；工单要写清范围、验收标准。",
-    {"task": {"type": "string", "description": "给执行工人的明确工单：做什么、范围、验收标准"}},
+    "把一项明确的工作派给 worker。只有方案已获老板批准且当前没有 worker 干活时可用；工单要写清范围、验收标准。",
+    {"task": {"type": "string", "description": "给 worker 的明确工单：做什么、范围、验收标准"}},
     ["task"],
 )
 
 RESULT_TOOL_SPEC = _fn(
     "submit_result_card",
-    "工人完成后，用大白话向老板汇报：结论 / 做了什么 / 验证结果 / 剩余风险 / 下一步建议。提交后等待老板验收或要求返工。",
+    "worker 完成后，用大白话向老板汇报：结论 / 做了什么 / 验证结果 / 剩余风险 / 下一步建议。提交后等待老板验收或要求返工。",
     {
         "conclusion": {"type": "string", "description": "一句话结论：结果怎么样"},
         "done": {"type": "string", "description": "做了什么（大白话）"},
@@ -112,12 +112,12 @@ RESULT_TOOL_SPEC = _fn(
 
 REPORT_WORK_TOOL_SPEC = _fn(
     "report_work",
-    "工人完成工作后的最终汇报（必须调用）：summary / verification / risks。",
+    "worker 完成工作后的最终汇报（必须调用）：summary / verification / risks。",
     {
         "summary": {"type": "string", "description": "做了什么、改了哪些文件"},
         "changed_files": {"type": "array", "items": {"type": "string"}, "description": "改动文件列表（可选，系统也会自动统计）"},
         "verification": {"type": "string", "description": "跑了什么验证、结果如何"},
-        "risks": {"type": "string", "description": "风险、没做完的部分或需要主管决定的事"},
+        "risks": {"type": "string", "description": "风险、没做完的部分或需要 CoCo决定的事"},
     },
     ["summary", "verification", "risks"],
 )
@@ -739,23 +739,23 @@ class SupervisorEngine:
             if card is not None and card.get("status") == "pending":
                 lines.append("已有一张对齐卡等待老板确认；如果老板提出修改，请修订后重新提交对齐卡。")
         elif active_worker is not None:
-            lines.append("执行工人正在干活，你暂时看不到它的中间步骤。不要派新活；如果老板问起，简短说明进度并建议等待或停止。")
+            lines.append("worker 正在干活，你暂时看不到它的中间步骤。不要派新活；如果老板问起，简短说明进度并建议等待或停止。")
         elif approved is not None:
             lines.append(
-                "方案已获老板批准，你正在执行阶段：可以调用 dispatch_worker 把工单派给执行工人；"
-                "工人已完成后，用 submit_result_card 向老板汇报；若方案需调整，重新 submit_alignment_card 请老板确认。"
+                "方案已获老板批准，你正在执行阶段：可以调用 dispatch_worker 把工单派给 worker；"
+                "worker 已完成后，用 submit_result_card 向老板汇报；若方案需调整，重新 submit_alignment_card 请老板确认。"
             )
         else:
             lines.append("当前没有已批准方案，请先和老板对齐并调用 submit_alignment_card。")
         if trigger == "approved":
-            lines.append("老板刚点了「按这个做」：请立刻调用 dispatch_worker 派工给执行工人，不要只回复文字。")
+            lines.append("老板刚点了「按这个做」：请立刻调用 dispatch_worker 派工给 worker，不要只回复文字。")
         elif trigger == "worker_done":
             last = self._last_worker(task)
             last_status = (last or {}).get("status")
             if last_status == "failed":
-                lines.append("执行工人执行失败，请查看回报，用大白话向老板说明并给出下一步建议（调用 submit_result_card），或重新派工/调整方案。")
+                lines.append("worker 执行失败，请查看回报，用大白话向老板说明并给出下一步建议（调用 submit_result_card），或重新派工/调整方案。")
             else:
-                lines.append("执行工人已完成工作，请检查回报：用 submit_result_card 用大白话向老板汇报；如还需补做可再次 dispatch_worker；如方案需变则重新提交对齐卡。")
+                lines.append("worker 已完成工作，请检查回报：用 submit_result_card 用大白话向老板汇报；如还需补做可再次 dispatch_worker；如方案需变则重新提交对齐卡。")
         elif trigger == "rework":
             lines.append("老板要求返工：按老板的反馈继续派工（dispatch_worker）或先调整方案（submit_alignment_card）。")
         elif trigger == "revise":
@@ -767,7 +767,7 @@ class SupervisorEngine:
         card = self._approved_card(task) or self._active_card(task)
         notice = ""
         if self._recovered_flag():
-            notice = "（提示：上次服务重启过，未完成的工人已标记为停止。）\n"
+            notice = "（提示：上次服务重启过，未完成的 worker 已标记为停止。）\n"
         system_parts = [
             SUPERVISOR_SYSTEM_PROMPT.strip(),
             "## 老板偏好（必须遵守）\n" + (settings["boss_preferences"] or DEFAULT_BOSS_PREFERENCES),
@@ -833,7 +833,7 @@ class SupervisorEngine:
             return str(out)[:4000], False
         if name == "submit_alignment_card":
             if self._active_worker(task) is not None:
-                return "工人正在干活，现在不能改方案；等它完成或先停止工人。", False
+                return "worker 正在干活，现在不能改方案；等它完成或先停止 worker。", False
             understanding = _as_text(args.get("understanding"))
             plan = _as_text(args.get("plan"))
             risks = _as_text(args.get("risks"))
@@ -841,7 +841,7 @@ class SupervisorEngine:
             if not plan:
                 return "对齐卡缺少「打算怎么做」（plan），请写清楚后再提交。", False
             if not understanding:
-                understanding = "（主管没有写明理解）"
+                understanding = "（CoCo 没有写明理解）"
             now = _now()
             for existing in task.get("cards", []):
                 if existing.get("status") in ("pending", "approved"):
@@ -873,7 +873,7 @@ class SupervisorEngine:
             if approved is None:
                 return "还没有已批准的对齐方案，不能派工。", False
             if self._active_worker(task) is not None:
-                return "已经有工人在干活了，等它完成或先停止它。", False
+                return "已经有 worker 在干活了，等它完成或先停止它。", False
             brief = _as_text(args.get("task"))
             if not brief:
                 return "派工缺少 task 工单说明。", False
@@ -890,15 +890,15 @@ class SupervisorEngine:
             card_snapshot = dict(approved)
             worker_task = asyncio.create_task(self._run_worker(task["id"], run["id"], brief, card_snapshot))
             self._worker_tasks[run["id"]] = worker_task
-            return f"已派工给执行工人（工单 {run['id']}），等工人完成后会汇报。", False
+            return f"已派工给 worker（工单 {run['id']}），等 worker 完成后会汇报。", False
         if name == "submit_result_card":
             if self._active_worker(task) is not None:
-                return "工人还在干活，等它完成后再向老板汇报。", False
+                return "worker 还在干活，等它完成后再向老板汇报。", False
             if task.get("status") not in ("executing", "reviewing"):
                 return "现在不是汇报结果的阶段。", False
             finished = self._latest_finished_worker(task)
             if finished is None:
-                return "还没有工人完成工作，不能生成结果卡。", False
+                return "还没有 worker 完成工作，不能生成结果卡。", False
             conclusion = _as_text(args.get("conclusion"))
             done = _as_text(args.get("done"))
             verification = _as_text(args.get("verification"))
@@ -947,7 +947,7 @@ class SupervisorEngine:
         report = finished.get("report") or {}
         result = {
             "id": _uid("res"),
-            "conclusion": (text or "").strip()[:2000] or "工人已完成工作。",
+            "conclusion": (text or "").strip()[:2000] or "worker 已完成工作。",
             "done": str(report.get("summary") or ""),
             "verification": str(report.get("verification") or ""),
             "risks": str(report.get("risks") or ""),
@@ -984,10 +984,10 @@ class SupervisorEngine:
                 try:
                     reply = await chat(model, messages, tools, temperature=0.2, reasoning_effort=effort)
                 except LLMError as exc:
-                    self._append_message(task, "system", f"主管调用模型失败：{exc}。可以直接再发一次，或检查模型配置。")
+                    self._append_message(task, "system", f"CoCo 调用模型失败：{exc}。可以直接再发一次，或检查模型配置。")
                     break
                 except Exception as exc:  # noqa: BLE001
-                    self._append_message(task, "system", f"主管调用模型失败：{exc}")
+                    self._append_message(task, "system", f"CoCo 调用模型失败：{exc}")
                     break
                 if not reply.tool_calls:
                     text = (reply.content or "").strip()
@@ -1003,7 +1003,7 @@ class SupervisorEngine:
                         self._append_message(task, "supervisor", text)
                         self._append_history(task, "assistant", text)
                     if need_action and trigger == "worker_done":
-                        self._fallback_result_card_locked(task, text or "工人已完成工作。")
+                        self._fallback_result_card_locked(task, text or "worker 已完成工作。")
                     break
                 assistant_msg: dict[str, Any] = {
                     "role": "assistant",
@@ -1102,7 +1102,7 @@ class SupervisorEngine:
             self._append_history(
                 task,
                 "user",
-                "老板已点了「按这个做」，方案批准。请按方案调用 dispatch_worker 派工给执行工人。",
+                "老板已点了「按这个做」，方案批准。请按方案调用 dispatch_worker 派工给 worker。",
             )
             self._touch(task)
             self._save()
@@ -1118,7 +1118,7 @@ class SupervisorEngine:
         async with self._lock:
             task = self._task(task_id)
             if self._active_worker(task) is not None:
-                raise ValueError("执行工人正在干活，请先停止工人再调整方案")
+                raise ValueError("worker 正在干活，请先停止 worker再调整方案")
             if kind == "auto":
                 kind = "revise" if task.get("status") in ("aligning", "awaiting_approval") else "rework"
             if kind == "revise":
@@ -1175,10 +1175,10 @@ class SupervisorEngine:
             task = self._task(task_id)
             run = self._active_worker(task)
             if run is None:
-                raise ValueError("当前没有正在干活的工人")
+                raise ValueError("当前没有正在干活的worker")
             run["status"] = "stopped"
             run["finished_at"] = _now()
-            run["error"] = "老板停止了工人"
+            run["error"] = "老板停止了worker"
             run["waiting_approval"] = None
             for approval in task.get("approvals", []):
                 if approval.get("status") == "pending":
@@ -1192,9 +1192,9 @@ class SupervisorEngine:
                 worker_task.cancel()
             task["status"] = "reviewing"
             task["active_result_id"] = None
-            self._append_message(task, "system", "你停止了执行工人。")
+            self._append_message(task, "system", "你停止了worker。")
             self._append_message(task, "supervisor", "已经停下来了。要改方案还是继续，直接告诉我就行。")
-            self._append_history(task, "user", "老板停止了正在干活的执行工人。")
+            self._append_history(task, "user", "老板停止了正在干活的worker。")
             self._touch(task)
             self._save()
             self._notify()
@@ -1339,7 +1339,7 @@ class SupervisorEngine:
 
     @staticmethod
     def _parse_report(args: dict[str, Any], fallback_summary: str = "") -> dict[str, Any]:
-        summary = _as_text(args.get("summary")) or fallback_summary.strip() or "（工人没有填写总结）"
+        summary = _as_text(args.get("summary")) or fallback_summary.strip() or "（worker 没有填写总结）"
         return {
             "summary": summary,
             "changed_files": _as_list(args.get("changed_files")),
@@ -1389,7 +1389,7 @@ class SupervisorEngine:
                     tool_root = info.path
             model = self.models.resolve(str(self.state["settings"].get("worker_model") or "default"))
             if model is None:
-                raise RuntimeError("还没有配置工人模型")
+                raise RuntimeError("还没有配置worker 模型")
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": self._worker_system_prompt(self._task(task_id), card, info)},
                 {"role": "user", "content": "工单：\n" + brief + "\n\n完成后必须调用 report_work 汇报。"},
@@ -1403,7 +1403,7 @@ class SupervisorEngine:
                 try:
                     reply = await chat(model, messages, tools, temperature=0.2, reasoning_effort=effort)
                 except LLMError as exc:
-                    raise RuntimeError(f"工人调用模型失败：{exc}") from exc
+                    raise RuntimeError(f"worker 调用模型失败：{exc}") from exc
                 if not reply.tool_calls:
                     last_text = (reply.content or "").strip()
                     break
@@ -1463,7 +1463,7 @@ class SupervisorEngine:
                     break
             if report is None:
                 report = {
-                    "summary": last_text or "（工人没有提交结构化汇报）",
+                    "summary": last_text or "（worker 没有提交结构化汇报）",
                     "changed_files": [],
                     "verification": "",
                     "risks": "",
@@ -1539,7 +1539,7 @@ class SupervisorEngine:
     def _worker_report_text(run: dict[str, Any]) -> str:
         report = run.get("report") or {}
         lines = [
-            "【执行工人汇报】",
+            "【worker 汇报】",
             "工单：" + str(run.get("task") or ""),
             "状态：" + str(run.get("status") or ""),
         ]

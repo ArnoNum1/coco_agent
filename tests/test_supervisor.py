@@ -71,10 +71,10 @@ class ScriptedChat:
         **kwargs: Any,
     ) -> LLMReply:
         del model
-        self.kwargs.append({"role": "supervisor" if "项目主管" in str(messages[0].get("content") or "") else "worker", **kwargs})
+        self.kwargs.append({"role": "supervisor" if "你是 CoCo" in str(messages[0].get("content") or "") else "worker", **kwargs})
         names = [str((t.get("function") or {}).get("name") or "") for t in (tools or [])]
         system = str(messages[0].get("content") or "") if messages else ""
-        if "项目主管" in system:
+        if "你是 CoCo" in system:
             self.supervisor_calls.append({"messages": [dict(m) for m in messages], "tools": names})
             assert self.on_supervisor is not None
             return self.on_supervisor(messages, tools or [])
@@ -109,7 +109,7 @@ def test_align_approve_worker_report_accept_flow(tmp_path: Path, monkeypatch) ->
         if messages[-1].get("role") == "tool":
             return LLMReply(content="好，已经安排工人去做了。")
         last_user = _last_user(messages)
-        if "【执行工人汇报】" in last_user:
+        if "【worker 汇报】" in last_user:
             return _call(
                 "submit_result_card",
                 {
@@ -222,7 +222,7 @@ def test_feedback_revise_and_rework_loop(tmp_path: Path, monkeypatch) -> None:
         if messages[-1].get("role") == "tool":
             return LLMReply(content="好的。")
         last_user = _last_user(messages)
-        if "【执行工人汇报】" in last_user:
+        if "【worker 汇报】" in last_user:
             return _call(
                 "submit_result_card",
                 {"conclusion": "已按新要求完成。", "done": "做了修改。", "verification": "测试通过。", "risks": "无"},
@@ -302,7 +302,7 @@ def test_hard_gates_reject_invalid_result_and_card_changes(tmp_path: Path, monke
             result_text, _ = await engine._exec_supervisor_tool_locked(
                 task, "submit_result_card", {"conclusion": "假汇报", "done": "", "verification": "", "risks": ""}
             )
-            assert "现在不是汇报结果的阶段" in result_text or "还没有工人" in result_text
+            assert "现在不是汇报结果的阶段" in result_text or "还没有worker" in result_text
             dispatch_text, _ = await engine._exec_supervisor_tool_locked(
                 task, "dispatch_worker", {"task": "抢跑"}
             )
@@ -517,7 +517,7 @@ def test_reasoning_effort_settings_forwarded(tmp_path: Path, monkeypatch) -> Non
         if messages[-1].get("role") == "tool":
             return LLMReply(content="好。")
         last_user = _last_user(messages)
-        if "【执行工人汇报】" in last_user:
+        if "【worker 汇报】" in last_user:
             return _call(
                 "submit_result_card",
                 {"conclusion": "完成", "done": "做了", "verification": "通过", "risks": "无"},
