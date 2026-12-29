@@ -102,7 +102,8 @@ class Runtime:
     def _groups(self) -> list[GroupConfig]:
         if self.demo:
             return [demo_group()]
-        assert self.store is not None
+        if self.store is None:
+            return []
         return self.store.list_groups()
 
     def group_list(self) -> list[dict[str, Any]]:
@@ -126,7 +127,7 @@ class Runtime:
         return rows
 
     def workspace_info(self) -> dict[str, Any]:
-        name = f"{DISPLAY_NAME} demo" if self.demo else (self.store.workspace_name() if self.store else DISPLAY_NAME)
+        name = f"{DISPLAY_NAME} demo" if self.demo else (self.store.workspace_name() if self.store else "")
         return {
             "name": name,
             "demo": self.demo,
@@ -208,11 +209,16 @@ class Runtime:
             out["active_workspace_id"] = None
         else:
             active = self._active_workspace_id
-            entry = self.registry.get(active) or {}
-            workspace["id"] = active
-            workspace["path"] = str(workspace.get("root") or entry.get("path") or "")
-            if not workspace.get("name") and entry.get("name"):
-                workspace["name"] = entry["name"]
+            if active is None:
+                workspace = {"id": None, "name": "", "demo": False, "root": "", "path": ""}
+            else:
+                entry = self.registry.get(active) or {}
+                workspace["id"] = active
+                workspace["demo"] = False
+                workspace["root"] = str(entry.get("path") or workspace.get("root") or "")
+                workspace["path"] = workspace["root"]
+                if entry.get("name"):
+                    workspace["name"] = entry["name"]
             out["workspaces"] = self.workspaces_payload()
             out["active_workspace_id"] = active
         out["workspace"] = workspace
@@ -228,6 +234,18 @@ class Runtime:
         for engine in self._supervisors.values():
             engine.models = self.models
 
+    def _broadcast_supervisor(self, snap: dict[str, Any]) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self.manager.broadcast("__supervisor__", {"type": "snapshot", "state": snap}))
+        except RuntimeError:
+            pass
+
+    def _blank_supervisor(self) -> SupervisorEngine:
+        engine = SupervisorEngine(None, self.models, demo=False)
+        engine.add_listener(self._make_supervisor_listener(engine))
+        return engine
+
     async def _activate_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
         root = Path(entry["path"]).expanduser().resolve()
         store = WorkspaceStore(root)
@@ -240,11 +258,7 @@ class Runtime:
         self.engines = {}
         self.supervisor = self._supervisor_for(root)
         snap = self.supervisor_snapshot()
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(self.manager.broadcast("__supervisor__", {"type": "snapshot", "state": snap}))
-        except RuntimeError:
-            pass
+        self._broadcast_supervisor(snap)
         return snap
 
     async def add_workspace(self, path: str, name: str | None = None) -> dict[str, Any]:
@@ -277,15 +291,58 @@ class Runtime:
             entry = self.registry.add(display or explicit or root.name, root)
         return await self._activate_entry(entry)
 
-    async def activate_workspace(self, workspace_id: str) -> dict[str, Any]:
+    async def rename_workspace(self, workspace_id: str, name: str) -> dict[str, Any]:
         if self.demo:
-            raise ValueError("演示模式不支持切换工作空间")
+            raise ValueError("演示模式不支持重命名工作空间")
         entry = self.registry.get(workspace_id)
         if entry is None:
             raise ValueError("找不到这个工作空间")
-        if workspace_id == self._active_workspace_id:
-            return self.supervisor_snapshot()
-        return await self._activate_entry(entry)
+        clean = (name or "").strip()
+        if not clean:
+            raise ValueError("工作空间名称不能为空")
+        try:
+            updated = self.registry.rename(workspace_id, clean)
+        except KeyError as exc:
+            raise ValueError("找不到这个工作空间") from exc
+        root = Path(str(entry.get("path") or "")).expanduser()
+        store = WorkspaceStore(root)
+        if store.initialized:
+            try:
+                store.set_workspace_name(updated["name"])
+            except OSError as exc:
+                raise ValueError(f"保存工作空间名称失败：{exc}") from exc
+        snap = self.supervisor_snapshot()
+        self._broadcast_supervisor(snap)
+        return snap
+
+    async def delete_workspace(self, workspace_id: str) -> dict[str, Any]:
+        if self.demo:
+            raise ValueError("演示模式不支持删除工作空间")
+        entry = self.registry.get(workspace_id)
+        if entry is None:
+            raise ValueError("找不到这个工作空间")
+        root = Path(str(entry.get("path") or "")).expanduser()
+        is_active = workspace_id == self._active_workspace_id
+        target = self._supervisors.pop(self._path_key(root), None)
+        if target is not None:
+            await target.stop()
+        elif is_active and self.supervisor is not None:
+            await self.supervisor.stop()
+        if is_active:
+            for engine in list(self.engines.values()):
+                await engine.stop()
+            self.engines = {}
+        try:
+            self.registry.remove(workspace_id)
+        except KeyError as exc:
+            raise ValueError("找不到这个工作空间") from exc
+        if is_active:
+            self._active_workspace_id = None
+            self.store = None
+            self.supervisor = self._blank_supervisor()
+        snap = self.supervisor_snapshot()
+        self._broadcast_supervisor(snap)
+        return snap
 
     async def start_engine(self, group_id: str) -> RoomEngine | None:
         engine = self.get_engine(group_id)

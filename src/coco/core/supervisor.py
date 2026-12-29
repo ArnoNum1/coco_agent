@@ -1568,11 +1568,13 @@ class SupervisorEngine:
 
     async def stop(self) -> None:
         self._closed = True
-        for run_id, task in list(self._worker_tasks.items()):
-            if not task.done():
-                task.cancel()
-            self._worker_tasks.pop(run_id, None)
+        pending = [task for task in self._worker_tasks.values() if not task.done()]
+        for task in pending:
+            task.cancel()
+        self._worker_tasks.clear()
         for approval_id, fut in list(self._approval_waiters.items()):
             if not fut.done():
                 fut.cancel()
             self._approval_waiters.pop(approval_id, None)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)

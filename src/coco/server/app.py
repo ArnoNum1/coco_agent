@@ -19,6 +19,7 @@ from coco import DISPLAY_NAME, __version__
 from coco.appconfig import ModelRegistry, SettingsConflict, discover_models, test_connection
 from coco.core.config import ProviderConfig
 from coco.credentials import CredentialError
+from coco.folder_picker import pick_folder
 from coco.server.runtime import Runtime
 
 
@@ -108,10 +109,30 @@ def create_app(
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
-    @app.post("/api/workspaces/{workspace_id}/activate")
-    async def activate_workspace(workspace_id: str, request: Request) -> dict[str, Any]:
+    @app.post("/api/workspaces/pick-folder")
+    def pick_workspace_folder(request: Request, payload: dict[str, Any] | None = None) -> dict[str, str | None]:
+        if rt(request).demo:
+            raise _supervisor_error(ValueError("演示模式不支持选择工作空间"))
+        initial = ""
+        if isinstance(payload, dict) and isinstance(payload.get("initial"), str):
+            initial = payload["initial"].strip()
         try:
-            return await rt(request).activate_workspace(workspace_id)
+            return {"path": pick_folder(initial or None)}
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+
+    @app.patch("/api/workspaces/{workspace_id}")
+    async def rename_workspace(workspace_id: str, request: Request) -> dict[str, Any]:
+        body = await request.json()
+        try:
+            return await rt(request).rename_workspace(workspace_id, str(body.get("name") or ""))
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+
+    @app.delete("/api/workspaces/{workspace_id}")
+    async def delete_workspace(workspace_id: str, request: Request) -> dict[str, Any]:
+        try:
+            return await rt(request).delete_workspace(workspace_id)
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 

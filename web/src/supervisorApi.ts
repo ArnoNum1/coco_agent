@@ -26,8 +26,20 @@ export const supApi = {
       headers: jsonHeaders,
       body: JSON.stringify({ path, name }),
     }),
-  activateWorkspace: (workspaceId: string) =>
-    request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId) + "/activate", { method: "POST" }),
+  pickWorkspaceFolder: (initial?: string) =>
+    request<{ path: string | null }>("/api/workspaces/pick-folder", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({ initial: initial || "" }),
+    }),
+  renameWorkspace: (workspaceId: string, name: string) =>
+    request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId), {
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({ name }),
+    }),
+  deleteWorkspace: (workspaceId: string) =>
+    request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId), { method: "DELETE" }),
   newTask: () => request<SupState>("/api/supervisor/tasks", { method: "POST" }),
   activate: (taskId: string) =>
     request<SupState>("/api/supervisor/tasks/" + encodeURIComponent(taskId) + "/activate", { method: "POST" }),

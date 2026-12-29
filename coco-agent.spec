@@ -37,6 +37,8 @@ hiddenimports = [
     "typer",
     "fastapi",
     "starlette",
+    "tkinter",
+    "tkinter.filedialog",
 ]
 hiddenimports += collect_submodules("webview")
 hiddenimports += collect_submodules("clr_loader")
@@ -53,7 +55,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "ruff", "tkinter"],
+    excludes=["pytest", "ruff"],
     noarchive=False,
     optimize=0,
 )

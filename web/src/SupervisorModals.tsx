@@ -3,7 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerE
 import { errText } from "./format";
 import { Icon } from "./icons";
 import type { ModelInfo, ModelSettings } from "./types";
-import type { SupSettings, SupWorker } from "./supervisorTypes";
+import type { SupSettings, SupState, SupWorker } from "./supervisorTypes";
 import { fmtClock, fmtCtx, toolLabel } from "./supervisorLabels";
 
 function workerStatusLabel(status: string): string {
@@ -563,21 +563,37 @@ export function SupervisorSettingsModal({
 export function AddWorkspaceModal({
   onClose,
   onSubmit,
+  onPick,
 }: {
   onClose: () => void;
   onSubmit: (path: string, name: string) => Promise<void>;
+  onPick: (initial?: string) => Promise<string | null>;
 }) {
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
+  const chooseFolder = async () => {
+    if (saving || picking) return;
+    setPicking(true);
+    setError("");
+    try {
+      const picked = await onPick(path || undefined);
+      if (picked) setPath(picked);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setPicking(false);
+    }
+  };
   const submit = async () => {
     const clean = path.trim();
     if (!clean) {
-      setError("请填写工作空间文件夹路径。");
+      setError("请选择文件夹。");
       return;
     }
-    if (saving) return;
+    if (saving || picking) return;
     setSaving(true);
     setError("");
     try {
@@ -593,7 +609,7 @@ export function AddWorkspaceModal({
       className="modal"
       role="dialog"
       aria-modal="true"
-      aria-label="开启新工作空间"
+      aria-label="开启工作空间"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -601,8 +617,8 @@ export function AddWorkspaceModal({
       <div className="modalcard sup-wsmodal">
         <div className="modalhead">
           <div>
-            <div className="modal-kicker">工作空间 · 新建</div>
-            <h3 className="modal-title">开启新工作空间</h3>
+            <div className="modal-kicker">工作空间</div>
+            <h3 className="modal-title">开启工作空间</h3>
           </div>
           <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
             <Icon name="x" size={16} />
@@ -610,21 +626,21 @@ export function AddWorkspaceModal({
         </div>
         <div className="modalbody sup-wsmodal-body">
           <div className="sup-field">
-            <label htmlFor="sup-ws-path">文件夹路径</label>
-            <input
-              id="sup-ws-path"
-              className="input mono"
-              value={path}
+            <label htmlFor="sup-ws-folder">文件夹</label>
+            <button
+              id="sup-ws-folder"
+              className={"sup-folderpick" + (path ? " chosen" : "")}
+              type="button"
               autoFocus
-              onChange={(e) => setPath(e.target.value)}
-              placeholder="例如 D:\projects\my-project"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void submit();
-                }
-              }}
-            />
+              disabled={saving || picking}
+              onClick={() => void chooseFolder()}
+            >
+              <span className="sup-folderpick-icon"><Icon name="folder" size={15} /></span>
+              <span className={"sup-folderpick-text" + (path && !picking ? " chosen" : "")} title={path || undefined}>
+                {picking ? "正在打开文件夹选择器…" : path || "选择文件夹"}
+              </span>
+              <span className="sup-folderpick-action">{picking ? "…" : path ? "更换" : "浏览"}</span>
+            </button>
           </div>
           <div className="sup-field">
             <label htmlFor="sup-ws-name">显示名称（可选）</label>
@@ -632,6 +648,7 @@ export function AddWorkspaceModal({
               id="sup-ws-name"
               className="input"
               value={name}
+              disabled={saving}
               onChange={(e) => setName(e.target.value)}
               placeholder="留空就用文件夹名"
               onKeyDown={(e) => {
@@ -648,8 +665,185 @@ export function AddWorkspaceModal({
           <button className="btn ghost" type="button" onClick={onClose}>
             取消
           </button>
-          <button className="btn primary" type="button" disabled={saving || !path.trim()} onClick={() => void submit()}>
-            {saving ? "正在开启…" : "开启并切换"}
+          <button className="btn primary" type="button" disabled={saving || picking || !path.trim()} onClick={() => void submit()}>
+            {saving ? "正在开启…" : "开启"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function WorkspaceManageModal({
+  state,
+  onClose,
+  onRename,
+  onDelete,
+  onNew,
+}: {
+  state: SupState;
+  onClose: () => void;
+  onRename: (workspaceId: string, name: string) => Promise<void>;
+  onDelete: (workspaceId: string) => Promise<void>;
+  onNew: () => void;
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState("");
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [workingId, setWorkingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const startEdit = (workspaceId: string, name: string) => {
+    setError("");
+    setConfirmId(null);
+    setEditingId(workspaceId);
+    setDraftName(name);
+  };
+  const cancelEdit = () => {
+    setEditingId(null);
+    setDraftName("");
+  };
+  const saveRename = async (workspaceId: string) => {
+    const clean = draftName.trim();
+    if (!clean) {
+      setError("工作空间名称不能为空");
+      return;
+    }
+    if (workingId) return;
+    setWorkingId(workspaceId);
+    setError("");
+    try {
+      await onRename(workspaceId, clean);
+      cancelEdit();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setWorkingId(null);
+    }
+  };
+  const remove = async (workspaceId: string) => {
+    if (workingId) return;
+    setWorkingId(workspaceId);
+    setError("");
+    try {
+      await onDelete(workspaceId);
+      setConfirmId(null);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setWorkingId(null);
+    }
+  };
+  return (
+    <div
+      className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="管理工作空间"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modalcard sup-wsmanage">
+        <div className="modalhead">
+          <div>
+            <div className="modal-kicker">工作空间</div>
+            <h3 className="modal-title">管理工作空间</h3>
+          </div>
+          <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+        <div className="modalbody sup-wsmanage-body">
+          {error ? <div className="sup-pf-error">{error}</div> : null}
+          {state.workspaces.length === 0 ? (
+            <div className="sup-added-empty">还没有工作空间</div>
+          ) : (
+            <div className="sup-wsm-list">
+              {state.workspaces.map((w) => {
+                const current = w.id === state.active_workspace_id;
+                const editing = editingId === w.id;
+                const confirming = confirmId === w.id;
+                const working = workingId === w.id;
+                return (
+                  <div className={"sup-wsm-row" + (current ? " current" : "")} key={w.id}>
+                    <span className="sup-wsm-icon"><Icon name="folder" size={15} /></span>
+                    <div className="sup-wsm-main">
+                      {editing ? (
+                        <div className="sup-wsm-edit">
+                          <input
+                            className="input"
+                            value={draftName}
+                            autoFocus
+                            disabled={working}
+                            onChange={(e) => setDraftName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void saveRename(w.id);
+                              }
+                              if (e.key === "Escape") cancelEdit();
+                            }}
+                          />
+                          <div className="sup-wsm-edit-actions">
+                            <button className="btn primary sm" type="button" disabled={working || !draftName.trim()} onClick={() => void saveRename(w.id)}>
+                              {working ? "保存中…" : "保存"}
+                            </button>
+                            <button className="btn ghost sm" type="button" disabled={working} onClick={cancelEdit}>
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="sup-wsm-nameline">
+                            <span className="sup-wsm-name">{w.name}</span>
+                            {current ? <span className="sup-wsm-current">当前</span> : null}
+                          </div>
+                          <div className="sup-wsm-path" title={w.path}>{w.path}</div>
+                          {confirming ? (
+                            <div className="sup-wsm-confirm">
+                              <span className="sup-wsm-confirmtext">{current ? "停止所有 agent 并删除？" : "确认删除？"}</span>
+                              <button className="btn danger sm" type="button" disabled={working} onClick={() => void remove(w.id)}>
+                                {working ? "删除中…" : "确认删除"}
+                              </button>
+                              <button className="btn ghost sm" type="button" disabled={working} onClick={() => setConfirmId(null)}>
+                                取消
+                              </button>
+                            </div>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+                    {!editing && !confirming ? (
+                      <div className="sup-wsm-actions">
+                        <button className="sup-wsm-btn" type="button" onClick={() => startEdit(w.id, w.name)}>
+                          <Icon name="edit" size={12} /> 改名
+                        </button>
+                        <button
+                          className="sup-wsm-btn danger"
+                          type="button"
+                          onClick={() => {
+                            setEditingId(null);
+                            setError("");
+                            setConfirmId(w.id);
+                          }}
+                        >
+                          <Icon name="trash" size={12} /> 删除
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button className="btn ghost sup-foot-note" type="button" onClick={onNew}>
+            <Icon name="plus" size={13} /> 新建工作空间
+          </button>
+          <button className="btn ghost" type="button" onClick={onClose}>
+            关闭
           </button>
         </div>
       </div>

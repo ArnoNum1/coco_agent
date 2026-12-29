@@ -51,6 +51,20 @@ class WorkspaceStore:
                 return WorkspaceConfig.model_validate(doc).name
             return self.root.name
 
+    def set_workspace_name(self, name: str) -> str:
+        clean = (name or "").strip()
+        if not clean:
+            raise ValueError("工作空间名称不能为空")
+        with self._lock:
+            if self.layout.workspace_file.exists():
+                doc = yaml.safe_load(self.layout.workspace_file.read_text(encoding="utf-8")) or {}
+                if not isinstance(doc, dict):
+                    doc = {}
+                doc["name"] = clean[:80]
+                _dump_yaml_atomic(self.layout.workspace_file, doc)
+                return clean[:80]
+            return self.root.name
+
     # ---- groups -----------------------------------------------------
     def list_groups(self) -> list[GroupConfig]:
         with self._lock:

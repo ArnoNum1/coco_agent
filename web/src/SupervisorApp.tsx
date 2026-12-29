@@ -18,7 +18,7 @@ import type {
   SupWorker,
 } from "./supervisorTypes";
 import type { ModelCatalog, ModelSettings } from "./types";
-import { AddWorkspaceModal, SupervisorSettingsModal, WorkerDetailsModal } from "./SupervisorModals";
+import { AddWorkspaceModal, SupervisorSettingsModal, WorkspaceManageModal, WorkerDetailsModal } from "./SupervisorModals";
 
 function StatusPill({ status }: { status: SupTaskStatus }) {
   return <span className={"sup-status " + status}>{statusLabel(status)}</span>;
@@ -338,9 +338,8 @@ function ApprovalCard({
   );
 }
 
-function Welcome() {
+function WelcomeArt() {
   return (
-    <div className="sup-welcome">
       <div className="sup-welcome-art" aria-hidden="true">
         <svg viewBox="0 0 480 190" role="presentation">
           <defs>
@@ -370,8 +369,27 @@ function Welcome() {
           <circle cx="412" cy="78" r="4.5" fill="#2a1912" />
         </svg>
       </div>
+  );
+}
+
+function Welcome() {
+  return (
+    <div className="sup-welcome">
+      <WelcomeArt />
       <h2>我是 CoCo</h2>
       <p>你只管用大白话说要做什么。我先跟你把事对齐，你点「按这个做」之后，我再去派活；干完用人话向你汇报。</p>
+    </div>
+  );
+}
+
+function NoWorkspaceWelcome({ onPick }: { onPick: () => void }) {
+  return (
+    <div className="sup-welcome">
+      <WelcomeArt />
+      <h2>选择工作空间</h2>
+      <button className="btn primary sup-ws-cta" type="button" onClick={onPick}>
+        <Icon name="folder" size={15} /> 选择文件夹
+      </button>
     </div>
   );
 }
@@ -388,7 +406,7 @@ export default function SupervisorApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [workspaceManageOpen, setWorkspaceManageOpen] = useState(false);
   const [addWorkspaceOpen, setAddWorkspaceOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const pendingRef = useRef(false);
@@ -471,6 +489,7 @@ export default function SupervisorApp() {
 
   const task: SupTaskView | null = state?.task ?? null;
   const demo = Boolean(state?.workspace.demo);
+  const hasWorkspace = demo || Boolean(state?.workspace.id);
   const thinking = Boolean(state?.thinking) || busy === "message" || busy === "approve" || busy === "feedback";
   const workerWorking = task?.worker?.status === "working";
   const blocked = demo || busy !== null || Boolean(state?.thinking);
@@ -580,24 +599,6 @@ export default function SupervisorApp() {
     }
   };
 
-  const switchWorkspace = (workspaceId: string) => {
-    setWorkspaceMenuOpen(false);
-    if (!state || workspaceId === state.active_workspace_id) return;
-    void run(
-      "workspace",
-      async () => {
-        const next = await supApi.activateWorkspace(workspaceId);
-        setDraft("");
-        setDetailsOpen(false);
-        setSettingsOpen(false);
-        setModelSettingsOpen(false);
-        api.models().then(setModels).catch(() => {});
-        return next;
-      },
-      "已切换工作空间",
-    );
-  };
-
   const createWorkspace = async (path: string, name: string) => {
     if (demo) throw new Error("演示模式不支持新增工作空间");
     if (pendingRef.current) throw new Error("正在处理中，请稍候再试");
@@ -610,10 +611,49 @@ export default function SupervisorApp() {
       setDetailsOpen(false);
       setSettingsOpen(false);
       setModelSettingsOpen(false);
-      setWorkspaceMenuOpen(false);
+      setWorkspaceManageOpen(false);
       setAddWorkspaceOpen(false);
       api.models().then(setModels).catch(() => {});
-      showToast("已添加工作空间「" + next.workspace.name + "」");
+      showToast("已开启工作空间「" + next.workspace.name + "」");
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const renameWorkspace = async (workspaceId: string, name: string) => {
+    if (demo) throw new Error("演示模式不支持重命名工作空间");
+    if (pendingRef.current) throw new Error("正在处理中，请稍候再试");
+    pendingRef.current = true;
+    setBusy("workspace");
+    try {
+      const next = await supApi.renameWorkspace(workspaceId, name);
+      setState(next);
+      showToast("已重命名工作空间");
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const deleteWorkspace = async (workspaceId: string) => {
+    if (demo) throw new Error("演示模式不支持删除工作空间");
+    if (pendingRef.current) throw new Error("正在处理中，请稍候再试");
+    const wasCurrent = state?.active_workspace_id === workspaceId;
+    pendingRef.current = true;
+    setBusy("workspace");
+    try {
+      const next = await supApi.deleteWorkspace(workspaceId);
+      setState(next);
+      if (wasCurrent) {
+        setDraft("");
+        setDetailsOpen(false);
+        setSettingsOpen(false);
+        setModelSettingsOpen(false);
+        setWorkspaceManageOpen(false);
+        api.models().then(setModels).catch(() => {});
+      }
+      showToast("已删除工作空间");
     } finally {
       pendingRef.current = false;
       setBusy(null);
@@ -676,11 +716,8 @@ export default function SupervisorApp() {
           className="sup-newbtn"
           type="button"
           disabled={demo || busy !== null}
-          title="开启新工作空间"
-          onClick={() => {
-            setWorkspaceMenuOpen(false);
-            setAddWorkspaceOpen(true);
-          }}
+          title="开启工作空间"
+          onClick={() => setAddWorkspaceOpen(true)}
         >
           <Icon name="plus" size={14} /> 新任务
         </button>
@@ -689,60 +726,19 @@ export default function SupervisorApp() {
             className="sup-wspicker"
             type="button"
             disabled={demo}
-            aria-haspopup="menu"
-            aria-expanded={workspaceMenuOpen}
-            onClick={() => setWorkspaceMenuOpen((v) => !v)}
-            title={demo ? "演示模式" : state.workspace.root || state.workspace.name}
+            aria-haspopup="dialog"
+            onClick={() => setWorkspaceManageOpen(true)}
+            title={demo ? "演示模式" : state.workspace.root || "管理工作空间"}
           >
             <span className="sup-wsicon"><Icon name="folder" size={15} /></span>
             <span className="sup-wsinfo">
               <span className="sup-wskicker">工作空间</span>
-              <span className="sup-ws-name">{demo ? "演示模式" : state.workspace.name}</span>
+              <span className="sup-ws-name">{demo ? "演示模式" : state.workspace.name || "未选择"}</span>
             </span>
             {!demo ? (
-              <span className={"sup-wschev" + (workspaceMenuOpen ? " open" : "")}>
-                <Icon name="chevR" size={12} />
-              </span>
+              <span className="sup-wsmanageicon"><Icon name="edit" size={12} /></span>
             ) : null}
           </button>
-          {workspaceMenuOpen && !demo ? (
-            <>
-              <div className="sup-wsbackdrop" onClick={() => setWorkspaceMenuOpen(false)} />
-              <div className="sup-wsmenu" role="menu" aria-label="切换工作空间">
-                <div className="sup-wsmenu-head">切换工作空间</div>
-                {(state.workspaces || []).map((w) => (
-                  <button
-                    key={w.id}
-                    className={"sup-wsitem" + (w.id === state.active_workspace_id ? " active" : "")}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={w.id === state.active_workspace_id}
-                    onClick={() => switchWorkspace(w.id)}
-                  >
-                    <span className="sup-wsitem-check">
-                      {w.id === state.active_workspace_id ? <Icon name="check" size={12} /> : null}
-                    </span>
-                    <span className="sup-wsitem-text">
-                      <span className="sup-wsitem-name">{w.name}</span>
-                      <span className="sup-wsitem-path" title={w.path}>{w.path}</span>
-                    </span>
-                  </button>
-                ))}
-                <button
-                  className="sup-wsitem add"
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setWorkspaceMenuOpen(false);
-                    setAddWorkspaceOpen(true);
-                  }}
-                >
-                  <span className="sup-wsitem-check"><Icon name="plus" size={12} /></span>
-                  <span className="sup-wsitem-text"><span className="sup-wsitem-name">新增工作空间…</span></span>
-                </button>
-              </div>
-            </>
-          ) : null}
         </div>
         <div className="sup-tasklist" aria-label="历史任务">
           {state.tasks.map((t) => (
@@ -763,10 +759,10 @@ export default function SupervisorApp() {
               </span>
             </button>
           ))}
-          {state.tasks.length === 0 ? <div className="sup-notasks">还没有任务</div> : null}
+          {state.tasks.length === 0 && hasWorkspace ? <div className="sup-notasks">还没有任务</div> : null}
         </div>
         <div className="sup-sidefoot">
-          <button className="sup-iconbtn" type="button" aria-label="设置" title="CoCo 设置" onClick={openSettings}>
+          <button className="sup-iconbtn" type="button" aria-label="设置" title="CoCo 设置" disabled={!hasWorkspace} onClick={openSettings}>
             <Icon name="settings" size={16} />
           </button>
         </div>
@@ -775,9 +771,9 @@ export default function SupervisorApp() {
       <main className="sup-main">
         <header className="sup-top">
           <div className="sup-top-main">
-            <h1>{task ? task.title : "新任务"}</h1>
-            {task ? <StatusPill status={task.status} /> : null}
-            {state.thinking ? (
+            <h1>{!hasWorkspace ? "选择工作空间" : task ? task.title : "新任务"}</h1>
+            {task && hasWorkspace ? <StatusPill status={task.status} /> : null}
+            {hasWorkspace && state.thinking ? (
               <span className="sup-thinking">
                 <span className="spin" /> CoCo 思考中
               </span>
@@ -796,7 +792,7 @@ export default function SupervisorApp() {
             <span>演示模式：仅展示界面，不会调用模型或改文件。</span>
           </div>
         ) : null}
-        {!demo && !state.model_configured ? (
+        {!demo && hasWorkspace && !state.model_configured ? (
           <div className="sup-banner warn">
             <Icon name="alert" size={14} />
             <span>还没有配置模型</span>
@@ -807,7 +803,9 @@ export default function SupervisorApp() {
         ) : null}
 
         <section className="sup-chat" ref={chatRef} aria-label="老板与 CoCo 对话">
-          {!task ? (
+          {!hasWorkspace ? (
+            <NoWorkspaceWelcome onPick={() => setAddWorkspaceOpen(true)} />
+          ) : !task ? (
             <Welcome />
           ) : (
             <>
@@ -902,8 +900,9 @@ export default function SupervisorApp() {
           )}
         </section>
 
-        <footer className="sup-composer">
-          <ComposerModelBar
+        {hasWorkspace ? (
+          <footer className="sup-composer">
+            <ComposerModelBar
             state={state}
             models={models}
             demo={demo}
@@ -926,21 +925,22 @@ export default function SupervisorApp() {
                 }
               }}
             />
-            <button
-              className="sup-send"
-              type="button"
-              aria-label="发送"
-              disabled={composerBlocked || !draft.trim()}
-              onClick={() => void send()}
-            >
-              {busy === "message" ? <span className="spin" /> : <Icon name="send" size={17} />}
-            </button>
-          </div>
-        </footer>
+              <button
+                className="sup-send"
+                type="button"
+                aria-label="发送"
+                disabled={composerBlocked || !draft.trim()}
+                onClick={() => void send()}
+              >
+                {busy === "message" ? <span className="spin" /> : <Icon name="send" size={17} />}
+              </button>
+            </div>
+          </footer>
+        ) : null}
       </main>
 
       {detailsOpen && worker ? <WorkerDetailsModal worker={worker} onClose={() => setDetailsOpen(false)} /> : null}
-      {settingsOpen ? (
+      {settingsOpen && hasWorkspace ? (
         <SupervisorSettingsModal
           settings={state.settings}
           models={models}
@@ -962,8 +962,24 @@ export default function SupervisorApp() {
           onToast={showToast}
         />
       ) : null}
+      {workspaceManageOpen && !demo ? (
+        <WorkspaceManageModal
+          state={state}
+          onClose={() => setWorkspaceManageOpen(false)}
+          onRename={renameWorkspace}
+          onDelete={deleteWorkspace}
+          onNew={() => {
+            setWorkspaceManageOpen(false);
+            setAddWorkspaceOpen(true);
+          }}
+        />
+      ) : null}
       {addWorkspaceOpen ? (
-        <AddWorkspaceModal onClose={() => setAddWorkspaceOpen(false)} onSubmit={createWorkspace} />
+        <AddWorkspaceModal
+          onClose={() => setAddWorkspaceOpen(false)}
+          onSubmit={createWorkspace}
+          onPick={async (initial) => (await supApi.pickWorkspaceFolder(initial)).path}
+        />
       ) : null}
       {toast ? (
         <div className="toast" key={toast.id}>

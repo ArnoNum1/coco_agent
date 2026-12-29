@@ -116,6 +116,17 @@ class WorkspaceRegistry:
                 return dict(row)
         raise KeyError(workspace_id)
 
+    def remove(self, workspace_id: str) -> dict[str, Any]:
+        rows = self._data.get("workspaces") or []
+        for idx, row in enumerate(rows):
+            if row.get("id") == workspace_id:
+                removed = rows.pop(idx)
+                if self._data.get("active_id") == workspace_id:
+                    self._data["active_id"] = None
+                self._save()
+                return dict(removed)
+        raise KeyError(workspace_id)
+
     def set_active(self, workspace_id: str | None) -> None:
         if workspace_id is not None and self.get(workspace_id) is None:
             raise KeyError(workspace_id)

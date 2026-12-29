@@ -12,8 +12,10 @@ from coco.appconfig import ModelRegistry
 from coco.core import supervisor as sup_mod
 from coco.core.config import ModelInfo, ProviderConfig
 from coco.core.llm import LLMReply
+from coco.core.store import WorkspaceStore
 from coco.core.supervisor import SupervisorEngine
 from coco.server.app import create_app
+from coco.server.runtime import Runtime
 from coco.workspace import init_workspace
 
 
@@ -559,9 +561,10 @@ def test_reasoning_effort_settings_forwarded(tmp_path: Path, monkeypatch) -> Non
     asyncio.run(scenario())
 
 
-def test_multi_workspace_add_switch_and_isolation(tmp_path: Path, monkeypatch) -> None:
+def test_workspace_folder_picker_rename_delete(tmp_path: Path, monkeypatch) -> None:
     ws1 = _workspace(tmp_path)
     ws2 = tmp_path / "proj2"
+    ws2.mkdir()
     models = _models(tmp_path)
     fake = ScriptedChat()
 
@@ -589,9 +592,23 @@ def test_multi_workspace_add_switch_and_isolation(tmp_path: Path, monkeypatch) -
         task1 = r1.json()["task"]["id"]
         assert r1.json()["task"]["title"] == "第一个工作空间的任务"
 
+        # workspace creation is backed by a native folder picker
+        monkeypatch.setattr("coco.server.app.pick_folder", lambda initial=None: str(ws2))
+        picked = client.post("/api/workspaces/pick-folder", json={"initial": str(ws1)})
+        assert picked.status_code == 200 and picked.json()["path"] == str(ws2.resolve())
+        monkeypatch.setattr("coco.server.app.pick_folder", lambda initial=None: None)
+        assert client.post("/api/workspaces/pick-folder", json={}).json() == {"path": None}
+
+        def no_picker(initial=None):
+            del initial
+            raise ValueError("没有图形环境")
+
+        monkeypatch.setattr("coco.server.app.pick_folder", no_picker)
+        assert client.post("/api/workspaces/pick-folder", json={}).status_code == 400
+        assert client.post("/api/workspaces/ws_missing/activate").status_code in (404, 405)
+
         bad = client.post("/api/workspaces", json={"path": "relative/folder"})
         assert bad.status_code == 400
-        assert client.post("/api/workspaces/ws_missing/activate").status_code == 400
 
         added = client.post("/api/workspaces", json={"path": str(ws2), "name": "Second WS"})
         assert added.status_code == 200, added.text
@@ -606,24 +623,116 @@ def test_multi_workspace_add_switch_and_isolation(tmp_path: Path, monkeypatch) -
 
         r2 = client.post("/api/supervisor/message", json={"text": "第二个工作空间的任务"})
         assert r2.status_code == 200, r2.text
-        task2 = r2.json()["task"]["id"]
-        assert task2 != task1
+        assert r2.json()["task"]["id"] != task1
 
-        # adding the same path again just activates the existing entry
+        # adding the same folder again reopens the existing workspace without duplicating it
         again = client.post("/api/workspaces", json={"path": str(ws2), "name": "ignored"})
         assert again.status_code == 200
         assert len(again.json()["workspaces"]) == 2
+        assert again.json()["active_workspace_id"] == ws2_id
 
-        back = client.post("/api/workspaces/" + ws1_id + "/activate")
-        assert back.status_code == 200, back.text
-        back_body = back.json()
-        assert back_body["workspace"]["path"] == str(ws1.resolve())
-        assert back_body["task"]["id"] == task1
-        assert back_body["active_workspace_id"] == ws1_id
-        assert [t["id"] for t in back_body["tasks"]] == [task1]
+        renamed = client.patch("/api/workspaces/" + ws2_id, json={"name": "Renamed WS"})
+        assert renamed.status_code == 200, renamed.text
+        renamed_body = renamed.json()
+        assert renamed_body["workspace"]["name"] == "Renamed WS"
+        assert next(w for w in renamed_body["workspaces"] if w["id"] == ws2_id)["name"] == "Renamed WS"
+        assert WorkspaceStore(ws2).workspace_name() == "Renamed WS"
+        assert client.patch("/api/workspaces/" + ws2_id, json={"name": "   "}).status_code == 400
+        assert client.patch("/api/workspaces/ws_missing", json={"name": "x"}).status_code == 400
+
+        renamed_other = client.patch("/api/workspaces/" + ws1_id, json={"name": "First Renamed"})
+        assert renamed_other.status_code == 200
+        assert next(w for w in renamed_other.json()["workspaces"] if w["id"] == ws1_id)["name"] == "First Renamed"
+        assert renamed_other.json()["workspace"]["name"] == "Renamed WS"
+
+        # deleting a non-current workspace only removes it from the list and keeps its files
+        deleted_other = client.delete("/api/workspaces/" + ws1_id)
+        assert deleted_other.status_code == 200, deleted_other.text
+        other_body = deleted_other.json()
+        assert other_body["active_workspace_id"] == ws2_id
+        assert [w["id"] for w in other_body["workspaces"]] == [ws2_id]
+        assert (ws1 / ".coco" / "workspace.yaml").exists()
+        assert (ws1 / ".coco" / "supervisor" / "state.json").exists()
+
+        # reopening the removed folder restores its task, then deleting the current workspace clears it
+        reopened = client.post("/api/workspaces", json={"path": str(ws1)})
+        assert reopened.status_code == 200, reopened.text
+        assert reopened.json()["task"]["id"] == task1
+        assert len(reopened.json()["workspaces"]) == 2
+        reopened_id = reopened.json()["active_workspace_id"]
+        assert reopened_id and reopened_id != ws2_id
+        deleted_current = client.delete("/api/workspaces/" + reopened_id)
+        assert deleted_current.status_code == 200, deleted_current.text
+        cleared = deleted_current.json()
+        assert cleared["active_workspace_id"] is None
+        assert cleared["workspace"]["id"] is None
+        assert cleared["workspace"]["name"] == ""
+        assert cleared["workspace"]["root"] == ""
+        assert cleared["tasks"] == [] and cleared["task"] is None
+        assert [w["id"] for w in cleared["workspaces"]] == [ws2_id]
+        assert (ws1 / ".coco" / "workspace.yaml").exists()
 
         demo_app = create_app(demo=True, models=ModelRegistry(tmp_path / "demo-home"))
         with TestClient(demo_app) as demo_client:
             assert demo_client.post("/api/workspaces", json={"path": str(ws1)}).status_code == 400
+            assert demo_client.post("/api/workspaces/pick-folder", json={}).status_code == 400
+            assert demo_client.patch("/api/workspaces/ws1", json={"name": "x"}).status_code == 400
+            assert demo_client.delete("/api/workspaces/ws1").status_code == 400
             demo_snap = demo_client.get("/api/supervisor/snapshot").json()
             assert demo_snap["workspaces"] == [] and demo_snap["active_workspace_id"] is None
+
+
+def test_delete_current_workspace_stops_agents_first(tmp_path: Path) -> None:
+    ws = _workspace(tmp_path)
+    models = _models(tmp_path)
+
+    async def scenario() -> None:
+        runtime = Runtime(ws, models=models)
+        try:
+            active_id = runtime._active_workspace_id
+            assert active_id is not None
+            engine = runtime.supervisor
+            started = asyncio.Event()
+            cancelled = asyncio.Event()
+
+            async def agent() -> None:
+                started.set()
+                try:
+                    await asyncio.sleep(60)
+                finally:
+                    cancelled.set()
+
+            agent_task = asyncio.create_task(agent())
+            await started.wait()
+            engine._worker_tasks["run_test"] = agent_task
+            order: list[tuple[str, bool, bool]] = []
+            original_stop = engine.stop
+
+            async def wrapped_stop() -> None:
+                order.append(("stop_start", agent_task.done(), runtime.registry.get(active_id) is not None))
+                await original_stop()
+                order.append(("stop_end", agent_task.done(), cancelled.is_set()))
+
+            original_remove = runtime.registry.remove
+
+            def wrapped_remove(workspace_id: str) -> dict[str, Any]:
+                order.append(("remove", agent_task.done(), cancelled.is_set()))
+                return original_remove(workspace_id)
+
+            engine.stop = wrapped_stop  # type: ignore[method-assign]
+            runtime.registry.remove = wrapped_remove  # type: ignore[method-assign]
+            snap = await runtime.delete_workspace(active_id)
+            assert order[0][0] == "stop_start" and order[0][2] is True
+            assert order[1] == ("stop_end", True, True)
+            assert order[2] == ("remove", True, True)
+            assert engine._closed is True
+            assert runtime.supervisor is not engine
+            assert runtime._active_workspace_id is None
+            assert snap["active_workspace_id"] is None
+            assert snap["tasks"] == [] and snap["task"] is None
+            assert snap["workspaces"] == []
+            assert (ws / ".coco" / "workspace.yaml").exists()
+        finally:
+            await runtime.shutdown()
+
+    asyncio.run(scenario())
