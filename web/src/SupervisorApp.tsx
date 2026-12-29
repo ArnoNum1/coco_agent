@@ -3,7 +3,7 @@ import { api } from "./api";
 import { errText } from "./format";
 import { Avatar, Icon } from "./icons";
 import { MarkdownView } from "./markdown";
-import { SettingsModal } from "./modals";
+import { ModelSetupModal } from "./ModelSetupModal";
 import { supApi } from "./supervisorApi";
 import { fmtClock, statusLabel, toolLabel } from "./supervisorLabels";
 import type {
@@ -812,12 +812,12 @@ export default function SupervisorApp() {
         />
       ) : null}
       {modelSettingsOpen ? (
-        <SettingsModal
+        <ModelSetupModal
           settings={models}
           demo={demo}
           catalog={catalog}
           onClose={closeModelSettings}
-          onChange={(next) => setModels(next)}
+          onSettingsChange={(next) => setModels(next)}
           onToast={showToast}
         />
       ) : null}

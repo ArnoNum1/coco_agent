@@ -127,7 +127,7 @@
 ### 10.3 接口与前端
 
 - REST：`GET /api/supervisor/snapshot`、`POST /api/supervisor/tasks`、`POST /api/supervisor/tasks/{id}/activate`、`POST /api/supervisor/message|approve|feedback|accept|stop|approval`、`PUT /api/supervisor/settings`；WebSocket `/ws/supervisor` 推送 snapshot。
-- 前端 `web/src/SupervisorApp.tsx` 替换默认根入口：极简侧栏（历史任务/设置）+ 主管对话 + 对齐卡/工人进度/结果卡 + 详情弹窗 + 主管设置（老板偏好/执行方式/主管与工人模型）+ 复用旧 `SettingsModal` 配置服务商与密钥。
+- 前端 `web/src/SupervisorApp.tsx` 替换默认根入口：极简侧栏（历史任务/设置）+ 主管对话 + 对齐卡/工人进度/结果卡 + 详情弹窗 + 主管设置（老板偏好/执行方式/主管与工人模型）+ 新的三步式 `ModelSetupModal` 模型配置（服务商预设含 MiniMax M Plan / 自定义、接口地址与 API Key、测试连接并获取模型/全部添加/搜索勾选/手动添加、默认模型与删除确认）；旧 `SettingsModal` 不再由新界面加载。
 - 旧群聊 React 组件保留未删，仅不再由根入口加载；旧群聊 REST/WebSocket 与 `RoomEngine` 保持兼容。
 
 ### 10.4 测试与验证

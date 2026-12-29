@@ -96,7 +96,7 @@ stateDiagram-v2
 - 工人只有固定工具集（`read`、`grep`、`git_diff`、`git_log`、`write`、`edit`、`run_tests`、`report_work`），只能操作工作区内文件，没有任意 shell 工具。
 
 ### 模型与配置
-- 复用现有模型配置：内置供应商预设（DeepSeek、OpenAI、Anthropic、Gemini、Moonshot Kimi、智谱 GLM）与自定义供应商、四种协议、只写凭据本地存储、模型探测、输入模态、推理等级映射、重试策略与辅助模型。
+- 复用现有模型配置：内置供应商预设（DeepSeek、OpenAI、Anthropic、Gemini、Moonshot Kimi、智谱 GLM、MiniMax M Plan）与自定义供应商、四种协议、只写凭据本地存储、模型探测、输入模态、推理等级映射、重试策略与辅助模型。
 - 主管和工人可以分别指定模型，也可以跟随全局默认。
 - 前后端通信用 REST + WebSocket（`/api/supervisor/*`、`/ws/supervisor`）；状态保存在本地工作空间。
 

@@ -96,7 +96,7 @@ Plain language is enforced four ways at once: the supervisor prompt forbids code
 - Workers only get a fixed tool set (`read`, `grep`, `git_diff`, `git_log`, `write`, `edit`, `run_tests`, `report_work`) inside the workspace; there is no arbitrary shell tool.
 
 ### Models and configuration
-- Reuses the existing model configuration: built-in provider presets (DeepSeek, OpenAI, Anthropic, Gemini, Moonshot Kimi, Zhipu GLM) and custom providers, four protocols, write-only credentials stored locally, model discovery, input modalities, reasoning effort mapping, retry policies, and auxiliary models.
+- Reuses the existing model configuration: built-in provider presets (DeepSeek, OpenAI, Anthropic, Gemini, Moonshot Kimi, Zhipu GLM, MiniMax M Plan) and custom providers, four protocols, write-only credentials stored locally, model discovery, input modalities, reasoning effort mapping, retry policies, and auxiliary models.
 - The supervisor and the worker can each be pinned to a specific model, or follow the global default.
 - REST + WebSocket API drives the focused UI (`/api/supervisor/*`, `/ws/supervisor`); the state is local and persisted in the workspace.
 

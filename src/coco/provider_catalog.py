@@ -88,6 +88,15 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         "description": "智谱 GLM OpenAI 兼容接口",
         "models": [],
     },
+    {
+        "id": "minimax",
+        "name": "MiniMax M Plan",
+        "protocol": Protocol.openai_completions.value,
+        "base_url": "https://api.minimax.cn/v1",
+        "api_key_env": "MINIMAX_API_KEY",
+        "description": "MiniMax M Plan 的 OpenAI 兼容接口；填订阅 Key（不是按量 API Key）",
+        "models": [],
+    },
 ]
 
 AUXILIARY_TASKS: list[dict[str, str]] = [

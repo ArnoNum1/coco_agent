@@ -663,10 +663,13 @@ class SupervisorEngine:
                     ),
                 }
             )
+        default_model = "demo" if self.demo else self.models.config.default_model
+        if isinstance(default_model, str) and "::" in default_model:
+            default_model = default_model.split("::", 1)[1]
         return {
             "workspace": self._workspace_payload(),
             "model_configured": bool(self.demo or self.models.resolve(None) is not None),
-            "default_model": "demo" if self.demo else self.models.config.default_model,
+            "default_model": default_model,
             "settings": self._settings_payload(),
             "active_task_id": active.get("id") if active else None,
             "thinking": bool(active.get("thinking")) if active else False,
