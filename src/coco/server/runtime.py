@@ -16,6 +16,7 @@ from coco.core.config import GroupConfig, RoleCard
 from coco.core.demo import demo_group
 from coco.core.engine import RoomEngine
 from coco.core.store import WorkspaceStore
+from coco.core.supervisor import SupervisorEngine
 
 Snapshot = dict[str, Any]
 
@@ -78,6 +79,8 @@ class Runtime:
             self.models = ModelRegistry.load(project_root=root)
         self.engines: dict[str, RoomEngine] = {}
         self.manager = ConnectionManager()
+        self.supervisor = SupervisorEngine(root, self.models, demo=demo)
+        self.supervisor.add_listener(self._make_supervisor_listener())
 
     def _groups(self) -> list[GroupConfig]:
         if self.demo:
@@ -140,6 +143,16 @@ class Runtime:
 
         return _on_snapshot
 
+    def _make_supervisor_listener(self):
+        def _on_snapshot(snapshot: dict[str, Any]) -> None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            loop.create_task(self.manager.broadcast("__supervisor__", {"type": "snapshot", "state": snapshot}))
+
+        return _on_snapshot
+
     async def start_engine(self, group_id: str) -> RoomEngine | None:
         engine = self.get_engine(group_id)
         if engine is not None:
@@ -151,6 +164,7 @@ class Runtime:
             await self.start_engine(group.id)
 
     async def shutdown(self) -> None:
+        await self.supervisor.stop()
         for engine in list(self.engines.values()):
             await engine.stop()
 

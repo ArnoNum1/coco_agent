@@ -105,3 +105,33 @@
 - M3 打磨项：报告导出、错误恢复策略、预算（`coco trace` 已提供基础时间线回放；Windows exe 打包已在 §9.1 落地）。
 - 岗位卡汇报关系固定向 coco 汇报，尚无多级汇报层级配置。
 - 桌面 exe 仅支持 Windows x64，未做代码签名（SmartScreen/杀毒软件可能提示）；macOS/Linux 桌面包未做。
+
+## 10. 主管聚焦版（当前 main，尚未发布桌面 exe）
+
+> 起因：用户只想要“像老板一样管 agent”——一个只用大白话和自己对齐、批准后再派活的主管；不做泛用框架。v0.4.x 的群聊/岗位卡/任务板引擎与接口保留在后端兼容旧测试，但默认 Web UI 切换为主管聚焦流程。
+
+### 10.1 角色与硬闸门
+
+- 固定三角色：老板（群主）、主管（Supervisor）、执行工人（Worker）；新增 `src/coco/core/supervisor.py` 的 `SupervisorEngine`，任务状态机 `aligning → awaiting_approval → executing → reviewing → done`。
+- 硬闸门做在代码里：对齐/待确认阶段工具列表不提供 `dispatch_worker`，`_exec_supervisor_tool_locked` 仍拒绝直接调用；只有老板调用 `approve_card`（`POST /api/supervisor/approve`）才进入 `executing` 并派工；`submit_result_card` 需要已有完成/失败的工人且没有运行中的工人。
+- 单任务同一时间一个工人；默认「方案批准后放手做」，可选「每一步动手都问我」（`ask_each`）：工人每次 `write/edit/run_tests` 前挂起审批，UI 弹出一次性允许/拒绝卡，`POST /api/supervisor/approval` 结算。
+- 修订/返工：`submit_feedback` 的 `revise` 作废旧对齐卡回到 `aligning`，`rework` 作废旧结果回到 `executing`；老板可直接停止工人（`POST /api/supervisor/stop`）。
+
+### 10.2 大白话与数据
+
+- 对齐卡固定字段：我的理解 / 打算怎么做 / 风险与影响 / 需要你拍板；结果卡固定字段：结论 / 做了什么 / 验证结果 / 剩余风险 / 下一步建议。
+- 大白话四层保证：主管系统提示词 + 可配置老板偏好（默认要求结论先行、解释术语、不贴代码日志、一次只问一个拍板问题）+ 固定卡片渲染 + 工人结构化 `report_work` 经主管 `submit_result_card` 翻译；工人步骤、改动文件、分支/自述收在「查看干活详情」弹窗。
+- 状态落盘 `.coco/supervisor/state.json`（settings / tasks / messages / model history / cards / worker_runs / results / approvals）；重启恢复时 `working` 工人标记 `stopped`、`executing` 任务回到 `reviewing` 并提示老板。
+- 演示模式 seed 两个只读任务（待确认对齐卡 + 待验收结果卡）；演示模式下除切换任务外不允许修改。
+
+### 10.3 接口与前端
+
+- REST：`GET /api/supervisor/snapshot`、`POST /api/supervisor/tasks`、`POST /api/supervisor/tasks/{id}/activate`、`POST /api/supervisor/message|approve|feedback|accept|stop|approval`、`PUT /api/supervisor/settings`；WebSocket `/ws/supervisor` 推送 snapshot。
+- 前端 `web/src/SupervisorApp.tsx` 替换默认根入口：极简侧栏（历史任务/设置）+ 主管对话 + 对齐卡/工人进度/结果卡 + 详情弹窗 + 主管设置（老板偏好/执行方式/主管与工人模型）+ 复用旧 `SettingsModal` 配置服务商与密钥。
+- 旧群聊 React 组件保留未删，仅不再由根入口加载；旧群聊 REST/WebSocket 与 `RoomEngine` 保持兼容。
+
+### 10.4 测试与验证
+
+- 新增 `tests/test_supervisor.py` 7 项：完整对齐→批准→工人→结果→验收、修订/返工循环、硬闸门拒绝、逐步审批拒绝/允许、重启恢复、API/设置校验、老板偏好注入；测试总数 144。
+- 无头 Edge + 本地脚本假模型全链路：欢迎页 → 两轮对话 → 对齐卡 → 按这个做 → 工人写文件并汇报 → 结果卡 → 详情弹窗 → 验收通过；390px 手机宽度无横向溢出；截图见 `docs/assets/supervisor-*.png`。
+- 未做/限制：单工人串行；无并行多工人/多主管；工人固定工具集无 shell；新流程尚无独立 trace 子命令（旧 `coco trace` 只读群账本）；桌面 exe 需下一版重新打包（最新 Release v0.4.1 仍是旧群聊界面）。
