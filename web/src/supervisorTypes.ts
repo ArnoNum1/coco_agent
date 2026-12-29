@@ -107,6 +107,7 @@ export interface SupWorkspaceEntry {
   name: string;
   path: string;
   active?: boolean;
+  conversations: SupTaskSummary[];
 }
 
 export interface SupState {

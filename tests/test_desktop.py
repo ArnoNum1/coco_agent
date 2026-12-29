@@ -5,6 +5,8 @@ import os
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 from coco import __version__
 from coco.desktop import (
     DesktopServer,
@@ -19,6 +21,11 @@ from coco.desktop import (
     write_runtime,
 )
 from coco.server.app import WEB_DIST
+
+
+@pytest.fixture(autouse=True)
+def _isolate_coco_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COCO_HOME", str(tmp_path / "coco-home"))
 
 
 def test_pick_port_returns_free_port() -> None:

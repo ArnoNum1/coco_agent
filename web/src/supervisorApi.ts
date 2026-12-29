@@ -40,9 +40,14 @@ export const supApi = {
     }),
   deleteWorkspace: (workspaceId: string) =>
     request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId), { method: "DELETE" }),
+  scanWorkspaces: () => request<SupState>("/api/workspaces/scan", { method: "POST" }),
+  openWorkspace: (workspaceId: string, taskId?: string) =>
+    request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId) + "/open", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify(taskId ? { task_id: taskId } : {}),
+    }),
   newTask: () => request<SupState>("/api/supervisor/tasks", { method: "POST" }),
-  activate: (taskId: string) =>
-    request<SupState>("/api/supervisor/tasks/" + encodeURIComponent(taskId) + "/activate", { method: "POST" }),
   message: (text: string, taskId?: string) =>
     request<SupState>("/api/supervisor/message", {
       method: "POST",

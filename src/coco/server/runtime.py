@@ -24,6 +24,15 @@ from coco.workspace_registry import WorkspaceRegistry
 Snapshot = dict[str, Any]
 
 
+def _is_system_temp_dir(path: Path) -> bool:
+    try:
+        root = Path(tempfile.gettempdir()).resolve()
+        target = Path(path).expanduser().resolve()
+        return target == root or target.is_relative_to(root)
+    except OSError:
+        return False
+
+
 class ConnectionManager:
     def __init__(self) -> None:
         self._conns: dict[str, set[WebSocket]] = {}
@@ -98,6 +107,11 @@ class Runtime:
             self.registry.set_active(entry["id"])
             self._active_workspace_id = entry["id"]
             self.supervisor = self._supervisor_for(root)
+            self.scan_sibling_workspaces()
+
+    @property
+    def active_workspace_id(self) -> str | None:
+        return self._active_workspace_id
 
     def _groups(self) -> list[GroupConfig]:
         if self.demo:
@@ -194,19 +208,40 @@ class Runtime:
         if self.demo:
             return []
         active = self._active_workspace_id
-        return [
-            {"id": row["id"], "name": row["name"], "path": row["path"], "active": row["id"] == active}
-            for row in self.registry.list()
-        ]
+        rows: list[dict[str, Any]] = []
+        for row in self.registry.list():
+            root = Path(str(row.get("path") or "")).expanduser()
+            conversations: list[dict[str, Any]] = []
+            if root.is_dir():
+                engine = self._supervisor_for(root)
+                conversations = engine.task_summaries()
+            rows.append(
+                {
+                    "id": row["id"],
+                    "name": row["name"],
+                    "path": row["path"],
+                    "active": row["id"] == active,
+                    "conversations": conversations,
+                }
+            )
+        return rows
 
     def decorate_supervisor(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         out = dict(snapshot)
         workspace = dict(out.get("workspace") or {})
         if self.demo:
-            workspace.setdefault("id", None)
-            workspace.setdefault("path", "")
-            out["workspaces"] = []
-            out["active_workspace_id"] = None
+            workspace["id"] = "demo"
+            workspace["path"] = ""
+            out["workspaces"] = [
+                {
+                    "id": "demo",
+                    "name": "演示模式",
+                    "path": "",
+                    "active": True,
+                    "conversations": list(out.get("tasks") or []),
+                }
+            ]
+            out["active_workspace_id"] = "demo"
         else:
             active = self._active_workspace_id
             if active is None:
@@ -315,6 +350,89 @@ class Runtime:
         self._broadcast_supervisor(snap)
         return snap
 
+    async def open_workspace(self, workspace_id: str, task_id: str | None = None) -> dict[str, Any]:
+        if self.demo:
+            if workspace_id != "demo":
+                raise ValueError("演示模式不支持切换工作空间")
+            if task_id:
+                await self.supervisor.activate_task(task_id)
+            snap = self.supervisor_snapshot()
+            self._broadcast_supervisor(snap)
+            return snap
+        entry = self.registry.get(workspace_id)
+        if entry is None:
+            raise ValueError("找不到这个工作空间")
+        root = Path(str(entry.get("path") or "")).expanduser().resolve()
+        if not root.is_dir():
+            raise ValueError("工作空间目录不存在")
+        if workspace_id != self._active_workspace_id:
+            await self._activate_entry(entry)
+        if task_id:
+            await self.supervisor.activate_task(task_id)
+        snap = self.supervisor_snapshot()
+        self._broadcast_supervisor(snap)
+        return snap
+
+    def scan_sibling_workspaces(self) -> bool:
+        if self.demo:
+            return False
+        changed = False
+        for row in list(self.registry.list()):
+            if row["id"] == self._active_workspace_id:
+                continue
+            try:
+                exists = Path(str(row.get("path") or "")).expanduser().is_dir()
+            except OSError:
+                exists = False
+            if not exists:
+                try:
+                    self.registry.remove(row["id"])
+                    changed = True
+                except KeyError:
+                    pass
+        parents: set[Path] = set()
+        for row in self.registry.list():
+            root = Path(str(row.get("path") or "")).expanduser()
+            try:
+                root = root.resolve()
+            except OSError:
+                continue
+            if not root.is_dir() or not (root / ".coco" / "workspace.yaml").is_file():
+                continue
+            parent = root.parent
+            if _is_system_temp_dir(parent):
+                continue
+            parents.add(parent)
+        for parent in sorted(parents):
+            try:
+                children = sorted(parent.iterdir(), key=lambda p: p.name.lower())
+            except OSError:
+                continue
+            for child in children:
+                if child.name.startswith(".") or child.is_symlink():
+                    continue
+                try:
+                    if not child.is_dir():
+                        continue
+                    if self.registry.find_by_path(child) is not None:
+                        continue
+                    if not (child / ".coco" / "workspace.yaml").is_file():
+                        continue
+                except OSError:
+                    continue
+                self.registry.add(child.name, child)
+                changed = True
+        return changed
+
+    async def scan_workspaces(self) -> dict[str, Any]:
+        if self.demo:
+            raise ValueError("演示模式不支持扫描工作空间")
+        changed = self.scan_sibling_workspaces()
+        snap = self.supervisor_snapshot()
+        if changed:
+            self._broadcast_supervisor(snap)
+        return snap
+
     async def delete_workspace(self, workspace_id: str) -> dict[str, Any]:
         if self.demo:
             raise ValueError("演示模式不支持删除工作空间")
@@ -340,6 +458,11 @@ class Runtime:
             self._active_workspace_id = None
             self.store = None
             self.supervisor = self._blank_supervisor()
+            for remaining in self.registry.list():
+                try:
+                    return await self._activate_entry(remaining)
+                except ValueError:
+                    continue
         snap = self.supervisor_snapshot()
         self._broadcast_supervisor(snap)
         return snap

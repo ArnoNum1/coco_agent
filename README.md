@@ -14,7 +14,7 @@ Alignment first · hard approval gate · plain-language cards · hidden worker d
 [![Release](https://img.shields.io/github/v/release/ArnoNum1/coco_agent?color=b4492f)](https://github.com/ArnoNum1/coco_agent/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](pyproject.toml)
-[![Tests: 147](https://img.shields.io/badge/tests-146-success.svg)](#development--testing)
+[![Tests: 148](https://img.shields.io/badge/tests-146-success.svg)](#development--testing)
 
 </div>
 
@@ -86,8 +86,8 @@ Plain language is enforced four ways at once: the supervisor prompt forbids code
 
 ### A small, focused team model
 - Fixed roles: one supervisor, one active worker per task; no org charts, role-card management, or shared task-board UI.
-- Task history lives in a simple sidebar; each task keeps its own conversation, cards, worker runs, and results on disk (`.coco/supervisor/state.json`).
-- **Workspaces**: the sidebar shows the current workspace and opens a management dialog to rename or delete created workspaces (deleting only removes the entry and never touches the folder or `.coco/` data). New workspaces are chosen with a native folder picker and open immediately; deleting the current workspace stops its running agents first. Model provider configuration stays global.
+- Conversation history lives in the sidebar grouped as **workspace → conversations**; each conversation keeps its own messages, cards, worker runs, and results on disk (`.coco/supervisor/state.json`).
+- **Workspaces**: all workspaces appear as collapsible groups with their own conversation lists; click any conversation to open its workspace and conversation directly. Each group supports inline rename/delete (deleting stops that workspace's running agents first and only removes the entry, never touching the folder or `.coco/` data). New workspaces use a native folder picker, copied sibling folders with `.coco/workspace.yaml` are auto-discovered on startup/focus/refresh, and copied folders such as `coco_test02` keep their folder name as the default display name. Model provider configuration stays global.
 - If the service restarts mid-task, interrupted workers are marked stopped and the task returns to a reviewable state with a plain-language notice.
 
 ### Execution modes and safety
@@ -165,7 +165,7 @@ cd web && npm install && npm run build     # tsc --noEmit + vite build
 cd web && npm run dev                      # dev server with /api and /ws proxied to 127.0.0.1:8765
 ```
 
-147 pytest tests cover the supervisor engine and hard gates (dispatch rejected before approval, result card gated on a finished worker, revise/rework loops, per-step approval reject/allow, restart recovery, workspace folder picker/rename/delete and stop-agents-before-delete, API/settings validation, reasoning-effort forwarding) alongside the legacy modules. Release builds run tests, build the frontend, package and smoke-test the exe in GitHub Actions.
+148 pytest tests cover the supervisor engine and hard gates (dispatch rejected before approval, result card gated on a finished worker, revise/rework loops, per-step approval reject/allow, restart recovery, workspace tree/open-dialog/copy auto-discovery, folder picker/rename/delete and stop-agents-before-delete, API/settings validation, reasoning-effort forwarding) alongside the legacy modules. Release builds run tests, build the frontend, package and smoke-test the exe in GitHub Actions.
 
 ## Documentation
 

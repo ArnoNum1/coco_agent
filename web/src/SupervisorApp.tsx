@@ -18,7 +18,8 @@ import type {
   SupWorker,
 } from "./supervisorTypes";
 import type { ModelCatalog, ModelSettings } from "./types";
-import { AddWorkspaceModal, SupervisorSettingsModal, WorkspaceManageModal, WorkerDetailsModal } from "./SupervisorModals";
+import { AddWorkspaceModal, SupervisorSettingsModal, WorkerDetailsModal } from "./SupervisorModals";
+import { WorkspaceTree } from "./WorkspaceTree";
 
 function StatusPill({ status }: { status: SupTaskStatus }) {
   return <span className={"sup-status " + status}>{statusLabel(status)}</span>;
@@ -406,7 +407,7 @@ export default function SupervisorApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [workspaceManageOpen, setWorkspaceManageOpen] = useState(false);
+  const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Record<string, boolean>>({});
   const [addWorkspaceOpen, setAddWorkspaceOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const pendingRef = useRef(false);
@@ -515,6 +516,26 @@ export default function SupervisorApp() {
     setDetailsOpen(false);
   }, [task?.id]);
 
+  useEffect(() => {
+    if (demo) return;
+    let timer = 0;
+    const onFocus = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (pendingRef.current) return;
+        supApi
+          .scanWorkspaces()
+          .then((next) => setState(next))
+          .catch(() => {});
+      }, 250);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [demo]);
+
   const run = useCallback(
     async (key: string, fn: () => Promise<SupState>, okMessage?: string) => {
       if (pendingRef.current) return;
@@ -599,6 +620,14 @@ export default function SupervisorApp() {
     }
   };
 
+  const expandWorkspace = (workspaceId: string) => {
+    setCollapsedWorkspaces((prev) => (prev[workspaceId] ? { ...prev, [workspaceId]: false } : prev));
+  };
+
+  const toggleWorkspace = (workspaceId: string) => {
+    setCollapsedWorkspaces((prev) => ({ ...prev, [workspaceId]: !prev[workspaceId] }));
+  };
+
   const createWorkspace = async (path: string, name: string) => {
     if (demo) throw new Error("演示模式不支持新增工作空间");
     if (pendingRef.current) throw new Error("正在处理中，请稍候再试");
@@ -611,34 +640,120 @@ export default function SupervisorApp() {
       setDetailsOpen(false);
       setSettingsOpen(false);
       setModelSettingsOpen(false);
-      setWorkspaceManageOpen(false);
       setAddWorkspaceOpen(false);
+      if (next.active_workspace_id) expandWorkspace(next.active_workspace_id);
       api.models().then(setModels).catch(() => {});
-      showToast("已开启工作空间「" + next.workspace.name + "」");
+      showToast("已添加工作空间「" + next.workspace.name + "」");
     } finally {
       pendingRef.current = false;
       setBusy(null);
     }
   };
 
-  const renameWorkspace = async (workspaceId: string, name: string) => {
-    if (demo) throw new Error("演示模式不支持重命名工作空间");
-    if (pendingRef.current) throw new Error("正在处理中，请稍候再试");
+  const openWorkspace = (workspaceId: string) => {
+    expandWorkspace(workspaceId);
+    if (!state || pendingRef.current || state.active_workspace_id === workspaceId) return;
+    void run("workspace", async () => {
+      const next = await supApi.openWorkspace(workspaceId);
+      setDraft("");
+      setDetailsOpen(false);
+      setSettingsOpen(false);
+      setModelSettingsOpen(false);
+      return next;
+    });
+  };
+
+  const openConversation = (workspaceId: string, taskId: string) => {
+    expandWorkspace(workspaceId);
+    if (!state || pendingRef.current) return;
+    if (state.active_workspace_id === workspaceId && task?.id === taskId) return;
+    void run("workspace", async () => {
+      const next = await supApi.openWorkspace(workspaceId, taskId);
+      setDraft("");
+      setDetailsOpen(false);
+      setSettingsOpen(false);
+      setModelSettingsOpen(false);
+      return next;
+    });
+  };
+
+  const createConversation = async () => {
+    if (demo || !state?.active_workspace_id || busy !== null || pendingRef.current) return;
+    pendingRef.current = true;
+    setBusy("newtask");
+    try {
+      const next = await supApi.newTask();
+      setState(next);
+      setDraft("");
+      setDetailsOpen(false);
+      if (next.active_workspace_id) expandWorkspace(next.active_workspace_id);
+    } catch (e) {
+      showToast(errText(e));
+      try {
+        setState(await supApi.snapshot());
+      } catch {
+        /* ignore */
+      }
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const refreshWorkspaces = async (announce = false) => {
+    if (demo || busy !== null || pendingRef.current) return;
+    const prevCount = state?.workspaces.length ?? 0;
+    pendingRef.current = true;
+    setBusy("scan");
+    try {
+      const next = await supApi.scanWorkspaces();
+      setState(next);
+      if (announce) {
+        const added = next.workspaces.length - prevCount;
+        showToast(added > 0 ? "发现 " + added + " 个新工作空间" : "工作空间已刷新");
+      }
+    } catch (e) {
+      if (announce) showToast(errText(e));
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const renameWorkspace = async (workspaceId: string, name: string): Promise<boolean> => {
+    if (demo) {
+      showToast("演示模式不支持重命名工作空间");
+      return false;
+    }
+    if (pendingRef.current) {
+      showToast("正在处理中，请稍候再试");
+      return false;
+    }
     pendingRef.current = true;
     setBusy("workspace");
     try {
       const next = await supApi.renameWorkspace(workspaceId, name);
       setState(next);
       showToast("已重命名工作空间");
+      return true;
+    } catch (e) {
+      showToast(errText(e));
+      return false;
     } finally {
       pendingRef.current = false;
       setBusy(null);
     }
   };
 
-  const deleteWorkspace = async (workspaceId: string) => {
-    if (demo) throw new Error("演示模式不支持删除工作空间");
-    if (pendingRef.current) throw new Error("正在处理中，请稍候再试");
+  const deleteWorkspace = async (workspaceId: string): Promise<boolean> => {
+    if (demo) {
+      showToast("演示模式不支持删除工作空间");
+      return false;
+    }
+    if (pendingRef.current) {
+      showToast("正在处理中，请稍候再试");
+      return false;
+    }
     const wasCurrent = state?.active_workspace_id === workspaceId;
     pendingRef.current = true;
     setBusy("workspace");
@@ -650,10 +765,14 @@ export default function SupervisorApp() {
         setDetailsOpen(false);
         setSettingsOpen(false);
         setModelSettingsOpen(false);
-        setWorkspaceManageOpen(false);
         api.models().then(setModels).catch(() => {});
+        if (next.active_workspace_id) expandWorkspace(next.active_workspace_id);
       }
       showToast("已删除工作空间");
+      return true;
+    } catch (e) {
+      showToast(errText(e));
+      return false;
     } finally {
       pendingRef.current = false;
       setBusy(null);
@@ -692,7 +811,7 @@ export default function SupervisorApp() {
       : thinking
         ? "CoCo 正在想…"
         : task?.status === "done"
-          ? "输入新目标开启新任务…"
+          ? "输入新目标开启新对话…"
           : !task || task.status === "aligning"
             ? "跟 CoCo 说你想做什么……"
             : task.status === "awaiting_approval"
@@ -715,53 +834,42 @@ export default function SupervisorApp() {
         <button
           className="sup-newbtn"
           type="button"
-          disabled={demo || busy !== null}
-          title="开启工作空间"
-          onClick={() => setAddWorkspaceOpen(true)}
+          disabled={demo || busy !== null || !hasWorkspace}
+          title={!hasWorkspace ? "先添加工作空间" : "开启新对话"}
+          onClick={() => void createConversation()}
         >
-          <Icon name="plus" size={14} /> 新任务
+          <Icon name="plus" size={14} /> 新对话
         </button>
-        <div className="sup-wsbar">
-          <button
-            className="sup-wspicker"
-            type="button"
-            disabled={demo}
-            aria-haspopup="dialog"
-            onClick={() => setWorkspaceManageOpen(true)}
-            title={demo ? "演示模式" : state.workspace.root || "管理工作空间"}
-          >
-            <span className="sup-wsicon"><Icon name="folder" size={15} /></span>
-            <span className="sup-wsinfo">
-              <span className="sup-wskicker">工作空间</span>
-              <span className="sup-ws-name">{demo ? "演示模式" : state.workspace.name || "未选择"}</span>
-            </span>
-            {!demo ? (
-              <span className="sup-wsmanageicon"><Icon name="edit" size={12} /></span>
-            ) : null}
-          </button>
-        </div>
-        <div className="sup-tasklist" aria-label="历史任务">
-          {state.tasks.map((t) => (
-            <button
-              key={t.id}
-              className={"sup-taskitem" + (task && t.id === task.id ? " active" : "")}
-              type="button"
-              disabled={busy !== null && busy !== "switch"}
-              onClick={() => {
-                if (task && t.id === task.id) return;
-                void run("switch", () => supApi.activate(t.id));
-              }}
-            >
-              <span className={"sup-taskdot " + t.status}>{t.working ? <span className="spin" /> : null}</span>
-              <span className="sup-taskinfo">
-                <span className="sup-tasktitle">{t.title}</span>
-                <span className="sup-tasksub">{statusLabel(t.status)}</span>
-              </span>
-            </button>
-          ))}
-          {state.tasks.length === 0 && hasWorkspace ? <div className="sup-notasks">还没有任务</div> : null}
-        </div>
+        <WorkspaceTree
+          workspaces={state.workspaces || []}
+          activeWorkspaceId={state.active_workspace_id}
+          activeTaskId={task?.id ?? null}
+          demo={demo}
+          collapsed={collapsedWorkspaces}
+          onToggle={toggleWorkspace}
+          onOpenWorkspace={openWorkspace}
+          onOpenConversation={openConversation}
+          onRename={renameWorkspace}
+          onDelete={deleteWorkspace}
+        />
         <div className="sup-sidefoot">
+          {!demo ? (
+            <button className="sup-wsaddbtn" type="button" disabled={busy !== null} onClick={() => setAddWorkspaceOpen(true)}>
+              <Icon name="plus" size={13} /> 添加工作空间
+            </button>
+          ) : null}
+          {!demo ? (
+            <button
+              className="sup-iconbtn"
+              type="button"
+              aria-label="刷新工作空间"
+              title="刷新工作空间"
+              disabled={busy !== null}
+              onClick={() => void refreshWorkspaces(true)}
+            >
+              <Icon name="refresh" size={14} />
+            </button>
+          ) : null}
           <button className="sup-iconbtn" type="button" aria-label="设置" title="CoCo 设置" disabled={!hasWorkspace} onClick={openSettings}>
             <Icon name="settings" size={16} />
           </button>
@@ -771,7 +879,7 @@ export default function SupervisorApp() {
       <main className="sup-main">
         <header className="sup-top">
           <div className="sup-top-main">
-            <h1>{!hasWorkspace ? "选择工作空间" : task ? task.title : "新任务"}</h1>
+            <h1>{!hasWorkspace ? "选择工作空间" : task ? task.title : "新对话"}</h1>
             {task && hasWorkspace ? <StatusPill status={task.status} /> : null}
             {hasWorkspace && state.thinking ? (
               <span className="sup-thinking">
@@ -960,18 +1068,6 @@ export default function SupervisorApp() {
           onBackToSettings={backToSettings}
           onSettingsChange={(next) => setModels(next)}
           onToast={showToast}
-        />
-      ) : null}
-      {workspaceManageOpen && !demo ? (
-        <WorkspaceManageModal
-          state={state}
-          onClose={() => setWorkspaceManageOpen(false)}
-          onRename={renameWorkspace}
-          onDelete={deleteWorkspace}
-          onNew={() => {
-            setWorkspaceManageOpen(false);
-            setAddWorkspaceOpen(true);
-          }}
         />
       ) : null}
       {addWorkspaceOpen ? (

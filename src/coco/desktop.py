@@ -11,8 +11,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -260,6 +262,9 @@ def run_smoke_test(workspace: Path, out_path: Path, *, demo: bool = False) -> di
         "workspace": str(workspace),
     }
     server: DesktopServer | None = None
+    old_home = os.environ.get("COCO_HOME")
+    smoke_home = Path(tempfile.mkdtemp(prefix="coco-smoke-home-"))
+    os.environ["COCO_HOME"] = str(smoke_home)
     try:
         workspace = ensure_workspace(workspace)
         result["workspace"] = str(workspace)
@@ -295,6 +300,11 @@ def run_smoke_test(workspace: Path, out_path: Path, *, demo: bool = False) -> di
     finally:
         if server is not None:
             server.stop()
+        if old_home is None:
+            os.environ.pop("COCO_HOME", None)
+        else:
+            os.environ["COCO_HOME"] = old_home
+        shutil.rmtree(smoke_home, ignore_errors=True)
         try:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -164,7 +164,7 @@ def _as_list(value: Any) -> list[str]:
 def _make_title(text: str) -> str:
     clean = re.sub(r"\s+", " ", (text or "").strip())
     if not clean:
-        return "新任务"
+        return "新对话"
     return clean[:26] + ("…" if len(clean) > 26 else "")
 
 
@@ -208,7 +208,7 @@ def _default_settings() -> dict[str, Any]:
     }
 
 
-def _new_task(title: str = "新任务") -> dict[str, Any]:
+def _new_task(title: str = "新对话") -> dict[str, Any]:
     now = _now()
     return {
         "id": _uid("task"),
@@ -248,7 +248,7 @@ def _new_run(task_brief: str) -> dict[str, Any]:
 def _normalize_task(raw: dict[str, Any]) -> dict[str, Any]:
     task = dict(raw)
     task.setdefault("id", _uid("task"))
-    task.setdefault("title", "新任务")
+    task.setdefault("title", "新对话")
     task.setdefault("status", "aligning")
     task.setdefault("created_at", _now())
     task.setdefault("updated_at", task.get("created_at") or _now())
@@ -557,7 +557,7 @@ class SupervisorEngine:
         for task in self._tasks():
             if task.get("id") == tid:
                 return task
-        raise ValueError("找不到这个任务")
+        raise ValueError("找不到这个对话")
 
     def _active_task(self) -> dict[str, Any] | None:
         tid = self.state.get("active_task_id")
@@ -581,7 +581,7 @@ class SupervisorEngine:
         if len(history) > MAX_HISTORY:
             del history[: len(history) - MAX_HISTORY]
 
-    def _create_task_locked(self, title: str = "新任务") -> dict[str, Any]:
+    def _create_task_locked(self, title: str = "新对话") -> dict[str, Any]:
         task = _new_task(title)
         self.state.setdefault("tasks", []).append(task)
         self.state["active_task_id"] = task["id"]
@@ -667,15 +667,13 @@ class SupervisorEngine:
         levels = getattr(getattr(model, "model", None), "reasoning_efforts", None) or {}
         return clean if clean in levels else None
 
-    def snapshot(self) -> dict[str, Any]:
-        tasks = self._tasks()
-        active = self._active_task()
+    def task_summaries(self) -> list[dict[str, Any]]:
         summaries = []
-        for task in tasks:
+        for task in self._tasks():
             summaries.append(
                 {
                     "id": task.get("id"),
-                    "title": task.get("title") or "新任务",
+                    "title": task.get("title") or "新对话",
                     "status": task.get("status") or "aligning",
                     "updated_at": task.get("updated_at") or task.get("created_at"),
                     "working": bool(self._active_worker(task)),
@@ -684,6 +682,11 @@ class SupervisorEngine:
                     ),
                 }
             )
+        return summaries
+
+    def snapshot(self) -> dict[str, Any]:
+        active = self._active_task()
+        summaries = self.task_summaries()
         default_model = "demo" if self.demo else self.models.config.default_model
         if isinstance(default_model, str) and "::" in default_model:
             default_model = default_model.split("::", 1)[1]
@@ -721,7 +724,7 @@ class SupervisorEngine:
         approval = self._pending_approval(task)
         return {
             "id": task.get("id"),
-            "title": task.get("title") or "新任务",
+            "title": task.get("title") or "新对话",
             "status": task.get("status") or "aligning",
             "created_at": task.get("created_at"),
             "updated_at": task.get("updated_at"),
@@ -781,7 +784,7 @@ class SupervisorEngine:
             SUPERVISOR_SYSTEM_PROMPT.strip(),
             "## 老板偏好（必须遵守）\n" + (settings["boss_preferences"] or DEFAULT_BOSS_PREFERENCES),
             "## 当前状态\n任务："
-            + (task.get("title") or "新任务")
+            + (task.get("title") or "新对话")
             + "\n阶段："
             + self._status_label(str(task.get("status") or "aligning"))
             + "\n"
@@ -1083,7 +1086,7 @@ class SupervisorEngine:
     async def create_task(self) -> dict[str, Any]:
         self._require_not_demo()
         async with self._lock:
-            self._create_task_locked("新任务")
+            self._create_task_locked("新对话")
             self._save()
             self._notify()
             return self.snapshot()
@@ -1172,7 +1175,7 @@ class SupervisorEngine:
                 raise ValueError("当前没有待验收的结果")
             result["status"] = "accepted"
             task["status"] = "done"
-            self._append_message(task, "system", "已验收通过，任务完成。")
+            self._append_message(task, "system", "已验收通过，对话完成。")
             self._touch(task)
             self._save()
             self._notify()

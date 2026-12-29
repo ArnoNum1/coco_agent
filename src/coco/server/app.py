@@ -97,6 +97,10 @@ def create_app(
     def _sup(rt_: Runtime, snapshot: dict[str, Any]) -> dict[str, Any]:
         return rt_.decorate_supervisor(snapshot)
 
+    def _require_workspace(rt_: Runtime) -> None:
+        if not rt_.demo and rt_.active_workspace_id is None:
+            raise _supervisor_error(ValueError("请先选择或添加工作空间"))
+
     @app.get("/api/supervisor/snapshot")
     def supervisor_snapshot(request: Request) -> dict[str, Any]:
         return rt(request).supervisor_snapshot()
@@ -136,8 +140,31 @@ def create_app(
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
+    @app.post("/api/workspaces/scan")
+    async def scan_workspaces(request: Request) -> dict[str, Any]:
+        try:
+            return await rt(request).scan_workspaces()
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+
+    @app.post("/api/workspaces/{workspace_id}/open")
+    async def open_workspace(workspace_id: str, request: Request) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        try:
+            raw = await request.json()
+            if isinstance(raw, dict):
+                payload = raw
+        except Exception:  # noqa: BLE001
+            payload = {}
+        task_id = str(payload.get("task_id") or "").strip() or None
+        try:
+            return await rt(request).open_workspace(workspace_id, task_id)
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+
     @app.post("/api/supervisor/tasks")
     async def supervisor_create_task(request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
         try:
             return _sup(rt(request), await rt(request).supervisor.create_task())
         except ValueError as exc:
@@ -145,6 +172,7 @@ def create_app(
 
     @app.post("/api/supervisor/tasks/{task_id}/activate")
     async def supervisor_activate_task(task_id: str, request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
         try:
             return _sup(rt(request), await rt(request).supervisor.activate_task(task_id))
         except ValueError as exc:
@@ -152,6 +180,7 @@ def create_app(
 
     @app.post("/api/supervisor/message")
     async def supervisor_message(request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
         body = await request.json()
         text = str(body.get("text") or "")
         task_id = str(body.get("task_id") or "") or None
@@ -162,6 +191,7 @@ def create_app(
 
     @app.post("/api/supervisor/approve")
     async def supervisor_approve(request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
         body = await request.json()
         task_id = str(body.get("task_id") or "") or None
         try:
@@ -171,6 +201,7 @@ def create_app(
 
     @app.post("/api/supervisor/feedback")
     async def supervisor_feedback(request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
         body = await request.json()
         text = str(body.get("text") or "")
         task_id = str(body.get("task_id") or "") or None
@@ -182,6 +213,7 @@ def create_app(
 
     @app.post("/api/supervisor/accept")
     async def supervisor_accept(request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
         body = await request.json()
         task_id = str(body.get("task_id") or "") or None
         try:
@@ -191,6 +223,7 @@ def create_app(
 
     @app.post("/api/supervisor/stop")
     async def supervisor_stop(request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
         body = await request.json()
         task_id = str(body.get("task_id") or "") or None
         try:
@@ -200,6 +233,7 @@ def create_app(
 
     @app.post("/api/supervisor/approval")
     async def supervisor_approval(request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
         body = await request.json()
         task_id = str(body.get("task_id") or "") or None
         try:
@@ -212,6 +246,7 @@ def create_app(
 
     @app.put("/api/supervisor/settings")
     async def supervisor_settings(request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
         body = await request.json()
         try:
             return _sup(rt(request), await rt(request).supervisor.update_settings(body if isinstance(body, dict) else {}))

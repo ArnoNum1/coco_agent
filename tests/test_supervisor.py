@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -654,7 +655,7 @@ def test_workspace_folder_picker_rename_delete(tmp_path: Path, monkeypatch) -> N
         assert (ws1 / ".coco" / "workspace.yaml").exists()
         assert (ws1 / ".coco" / "supervisor" / "state.json").exists()
 
-        # reopening the removed folder restores its task, then deleting the current workspace clears it
+        # reopening the removed folder restores its task; deleting the current workspace opens the remaining one
         reopened = client.post("/api/workspaces", json={"path": str(ws1)})
         assert reopened.status_code == 200, reopened.text
         assert reopened.json()["task"]["id"] == task1
@@ -663,23 +664,124 @@ def test_workspace_folder_picker_rename_delete(tmp_path: Path, monkeypatch) -> N
         assert reopened_id and reopened_id != ws2_id
         deleted_current = client.delete("/api/workspaces/" + reopened_id)
         assert deleted_current.status_code == 200, deleted_current.text
-        cleared = deleted_current.json()
-        assert cleared["active_workspace_id"] is None
-        assert cleared["workspace"]["id"] is None
-        assert cleared["workspace"]["name"] == ""
-        assert cleared["workspace"]["root"] == ""
-        assert cleared["tasks"] == [] and cleared["task"] is None
-        assert [w["id"] for w in cleared["workspaces"]] == [ws2_id]
+        after_delete = deleted_current.json()
+        assert after_delete["active_workspace_id"] == ws2_id
+        assert after_delete["workspace"]["id"] == ws2_id
+        assert after_delete["workspace"]["name"] == "Renamed WS"
+        assert after_delete["workspace"]["path"] == str(ws2.resolve())
+        assert [w["id"] for w in after_delete["workspaces"]] == [ws2_id]
+        assert after_delete["workspaces"][0]["conversations"][0]["id"] == after_delete["task"]["id"]
         assert (ws1 / ".coco" / "workspace.yaml").exists()
+
+        # deleting the last workspace leaves an empty workspace state and blocks supervisor actions
+        deleted_last = client.delete("/api/workspaces/" + ws2_id)
+        assert deleted_last.status_code == 200, deleted_last.text
+        empty = deleted_last.json()
+        assert empty["active_workspace_id"] is None
+        assert empty["workspace"]["id"] is None
+        assert empty["workspace"]["name"] == ""
+        assert empty["workspace"]["root"] == ""
+        assert empty["tasks"] == [] and empty["task"] is None
+        assert empty["workspaces"] == []
+        assert (ws2 / ".coco" / "workspace.yaml").exists()
+        assert client.post("/api/supervisor/tasks").status_code == 400
+        assert client.post("/api/supervisor/message", json={"text": "hi"}).status_code == 400
 
         demo_app = create_app(demo=True, models=ModelRegistry(tmp_path / "demo-home"))
         with TestClient(demo_app) as demo_client:
             assert demo_client.post("/api/workspaces", json={"path": str(ws1)}).status_code == 400
             assert demo_client.post("/api/workspaces/pick-folder", json={}).status_code == 400
+            assert demo_client.post("/api/workspaces/scan").status_code == 400
             assert demo_client.patch("/api/workspaces/ws1", json={"name": "x"}).status_code == 400
             assert demo_client.delete("/api/workspaces/ws1").status_code == 400
             demo_snap = demo_client.get("/api/supervisor/snapshot").json()
-            assert demo_snap["workspaces"] == [] and demo_snap["active_workspace_id"] is None
+            assert demo_snap["active_workspace_id"] == "demo"
+            assert demo_snap["workspace"]["id"] == "demo"
+            assert len(demo_snap["workspaces"]) == 1
+            assert demo_snap["workspaces"][0]["name"] == "演示模式"
+            assert len(demo_snap["workspaces"][0]["conversations"]) == 2
+            other_id = demo_snap["tasks"][1]["id"]
+            demo_open = demo_client.post("/api/workspaces/demo/open", json={"task_id": other_id})
+            assert demo_open.status_code == 200, demo_open.text
+            assert demo_open.json()["task"]["id"] == other_id
+
+
+def test_workspace_tree_scan_copy_and_open_dialog(tmp_path: Path, monkeypatch) -> None:
+    parent = tmp_path / "projects"
+    parent.mkdir()
+    ws1 = parent / "coco_test01"
+    ws1.mkdir()
+    init_workspace(ws1, name="coco_test01")
+    models = _models(tmp_path)
+    fake = ScriptedChat()
+
+    def on_supervisor(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMReply:
+        del tools
+        last = _last_user(messages)
+        return _call(
+            "submit_alignment_card",
+            {"understanding": "理解：" + last[:30], "plan": "## 方案\n1. 一步", "risks": "无", "questions": []},
+        )
+
+    fake.on_supervisor = on_supervisor
+    monkeypatch.setattr(sup_mod, "chat", fake)
+    monkeypatch.setattr("coco.server.runtime._is_system_temp_dir", lambda path: False)
+    app = create_app(workspace_root=ws1, models=models)
+    with TestClient(app) as client:
+        snap = client.get("/api/supervisor/snapshot").json()
+        assert snap["active_workspace_id"]
+        ws1_id = snap["active_workspace_id"]
+        created1 = client.post("/api/supervisor/tasks")
+        assert created1.status_code == 200, created1.text
+        assert created1.json()["task"]["title"] == "新对话"
+        r1 = client.post("/api/supervisor/message", json={"text": "对话一"})
+        assert r1.status_code == 200, r1.text
+        t1 = r1.json()["task"]["id"]
+        created2 = client.post("/api/supervisor/tasks")
+        assert created2.status_code == 200, created2.text
+        r2 = client.post("/api/supervisor/message", json={"text": "对话二"})
+        assert r2.status_code == 200, r2.text
+        t2 = r2.json()["task"]["id"]
+        listed = client.get("/api/supervisor/snapshot").json()
+        row = next(w for w in listed["workspaces"] if w["id"] == ws1_id)
+        assert [c["title"] for c in row["conversations"]] == ["对话一", "对话二"]
+        assert [c["id"] for c in row["conversations"]] == [t1, t2]
+
+        # copying the workspace folder to a sibling and scanning discovers it under the new folder name
+        ws2 = parent / "coco_test02"
+        shutil.copytree(ws1, ws2)
+        scanned = client.post("/api/workspaces/scan")
+        assert scanned.status_code == 200, scanned.text
+        scanned_body = scanned.json()
+        assert scanned_body["active_workspace_id"] == ws1_id
+        assert len(scanned_body["workspaces"]) == 2
+        copied = next(w for w in scanned_body["workspaces"] if w["path"] == str(ws2.resolve()))
+        assert copied["name"] == "coco_test02"
+        assert copied["id"] != ws1_id
+        assert [c["title"] for c in copied["conversations"]] == ["对话一", "对话二"]
+
+        # opening a workspace header loads its snapshot; opening a dialog selects workspace + dialog
+        opened_ws = client.post("/api/workspaces/" + copied["id"] + "/open", json={})
+        assert opened_ws.status_code == 200, opened_ws.text
+        assert opened_ws.json()["workspace"]["name"] == "coco_test02"
+        assert opened_ws.json()["active_workspace_id"] == copied["id"]
+        opened_conv = client.post("/api/workspaces/" + copied["id"] + "/open", json={"task_id": t1})
+        assert opened_conv.status_code == 200, opened_conv.text
+        assert opened_conv.json()["task"]["id"] == t1
+        assert opened_conv.json()["task"]["title"] == "对话一"
+        back = client.post("/api/workspaces/" + ws1_id + "/open", json={"task_id": t2})
+        assert back.status_code == 200, back.text
+        assert back.json()["task"]["id"] == t2
+        assert back.json()["active_workspace_id"] == ws1_id
+        assert client.post("/api/workspaces/" + ws1_id + "/open", json={"task_id": "task_missing"}).status_code == 400
+        assert client.post("/api/workspaces/ws_missing/open", json={}).status_code == 400
+
+        # a stale non-active registry entry is removed during scan
+        runtime = app.state.runtime
+        runtime.registry.add("Ghost", parent / "missing-ws")
+        again = client.post("/api/workspaces/scan")
+        assert again.status_code == 200
+        assert all(w["name"] != "Ghost" for w in again.json()["workspaces"])
 
 
 def test_delete_current_workspace_stops_agents_first(tmp_path: Path) -> None:

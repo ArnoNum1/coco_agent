@@ -14,7 +14,7 @@
 [![Release](https://img.shields.io/github/v/release/ArnoNum1/coco_agent?color=b4492f)](https://github.com/ArnoNum1/coco_agent/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](pyproject.toml)
-[![Tests: 147](https://img.shields.io/badge/tests-146-success.svg)](#开发与测试)
+[![Tests: 148](https://img.shields.io/badge/tests-146-success.svg)](#开发与测试)
 
 </div>
 
@@ -86,8 +86,8 @@ stateDiagram-v2
 
 ### 很小很聚焦的团队模型
 - 固定角色：一个主管、每个任务同一时间一个执行工人；没有组织架构图、岗位卡管理、共享任务板界面。
-- 历史任务就在左侧简单列表里；每个任务的对话、卡片、工人执行记录和结果都保存在本地（`.coco/supervisor/state.json`）。
-- **工作空间**：侧栏显示当前工作空间，点开管理弹窗可对已创建工作空间改名或删除（仅移出列表，不删除文件夹和 `.coco/` 数据）。新建或选择工作空间使用本机文件夹选择器，选定后直接打开；删除当前工作空间会先停止所有运行中的 agent。模型服务商配置仍全局共用。
+- 历史对话在左侧按 **工作空间 → 对话** 分组展示；每个对话的消息、卡片、工人执行记录和结果都保存在本地（`.coco/supervisor/state.json`）。
+- **工作空间**：侧栏以可折叠分组展示所有工作空间及各自对话列表，点击任意对话即可定位到所属工作空间并打开。每个分组支持就地改名/删除（删除前会先停止该工作空间所有运行中的 agent，且只移出列表，不删除文件夹和 `.coco/` 数据）。新建工作空间使用本机文件夹选择器；同级目录中带 `.coco/workspace.yaml` 的复制文件夹会在启动/切回窗口/刷新时自动发现，并默认使用新文件夹名。模型服务商配置仍全局共用。
 - 服务重启时，中断的工人会被标记为已停止，任务回到可审阅状态，并用大白话提示你。
 
 ### 执行方式与安全
@@ -165,7 +165,7 @@ cd web && npm install && npm run build     # tsc --noEmit + vite build
 cd web && npm run dev                      # 开发服务器，/api 和 /ws 代理到 127.0.0.1:8765
 ```
 
-147 项 pytest 测试覆盖主管引擎与硬闸门（批准前派工被拒、工人完成前不能出结果卡、改方案/返工循环、每步审批拒绝/允许、重启恢复、工作空间文件夹选择/改名/删除与删除前停止 agent、接口与设置校验、思考强度透传）以及旧模块。发布构建会在 GitHub Actions 里跑测试、构建前端、打包并冒烟测试 exe。
+148 项 pytest 测试覆盖主管引擎与硬闸门（批准前派工被拒、工人完成前不能出结果卡、改方案/返工循环、每步审批拒绝/允许、重启恢复、工作空间树/打开对话/复制目录自动发现、文件夹选择/改名/删除与删除前停止 agent、接口与设置校验、思考强度透传）以及旧模块。发布构建会在 GitHub Actions 里跑测试、构建前端、打包并冒烟测试 exe。
 
 ## 文档
 
