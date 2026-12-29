@@ -557,3 +557,73 @@ def test_reasoning_effort_settings_forwarded(tmp_path: Path, monkeypatch) -> Non
         await engine.stop()
 
     asyncio.run(scenario())
+
+
+def test_multi_workspace_add_switch_and_isolation(tmp_path: Path, monkeypatch) -> None:
+    ws1 = _workspace(tmp_path)
+    ws2 = tmp_path / "proj2"
+    models = _models(tmp_path)
+    fake = ScriptedChat()
+
+    def on_supervisor(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMReply:
+        del tools
+        last = _last_user(messages)
+        return _call(
+            "submit_alignment_card",
+            {"understanding": "理解：" + last[:30], "plan": "## 方案\n1. 一步", "risks": "无", "questions": []},
+        )
+
+    fake.on_supervisor = on_supervisor
+    monkeypatch.setattr(sup_mod, "chat", fake)
+    app = create_app(workspace_root=ws1, models=models)
+    with TestClient(app) as client:
+        snap = client.get("/api/supervisor/snapshot").json()
+        assert len(snap["workspaces"]) == 1
+        ws1_id = snap["active_workspace_id"]
+        assert ws1_id and snap["workspace"]["id"] == ws1_id
+        assert Path(snap["workspace"]["path"]) == ws1.resolve()
+        assert snap["workspaces"][0]["active"] is True
+
+        r1 = client.post("/api/supervisor/message", json={"text": "第一个工作空间的任务"})
+        assert r1.status_code == 200, r1.text
+        task1 = r1.json()["task"]["id"]
+        assert r1.json()["task"]["title"] == "第一个工作空间的任务"
+
+        bad = client.post("/api/workspaces", json={"path": "relative/folder"})
+        assert bad.status_code == 400
+        assert client.post("/api/workspaces/ws_missing/activate").status_code == 400
+
+        added = client.post("/api/workspaces", json={"path": str(ws2), "name": "Second WS"})
+        assert added.status_code == 200, added.text
+        body = added.json()
+        assert (ws2 / ".coco" / "workspace.yaml").exists()
+        assert body["workspace"]["path"] == str(ws2.resolve())
+        assert body["workspace"]["name"] == "Second WS"
+        assert len(body["workspaces"]) == 2
+        ws2_id = body["active_workspace_id"]
+        assert ws2_id and ws2_id != ws1_id
+        assert body["task"] is None
+
+        r2 = client.post("/api/supervisor/message", json={"text": "第二个工作空间的任务"})
+        assert r2.status_code == 200, r2.text
+        task2 = r2.json()["task"]["id"]
+        assert task2 != task1
+
+        # adding the same path again just activates the existing entry
+        again = client.post("/api/workspaces", json={"path": str(ws2), "name": "ignored"})
+        assert again.status_code == 200
+        assert len(again.json()["workspaces"]) == 2
+
+        back = client.post("/api/workspaces/" + ws1_id + "/activate")
+        assert back.status_code == 200, back.text
+        back_body = back.json()
+        assert back_body["workspace"]["path"] == str(ws1.resolve())
+        assert back_body["task"]["id"] == task1
+        assert back_body["active_workspace_id"] == ws1_id
+        assert [t["id"] for t in back_body["tasks"]] == [task1]
+
+        demo_app = create_app(demo=True, models=ModelRegistry(tmp_path / "demo-home"))
+        with TestClient(demo_app) as demo_client:
+            assert demo_client.post("/api/workspaces", json={"path": str(ws1)}).status_code == 400
+            demo_snap = demo_client.get("/api/supervisor/snapshot").json()
+            assert demo_snap["workspaces"] == [] and demo_snap["active_workspace_id"] is None

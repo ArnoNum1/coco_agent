@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
+import { errText } from "./format";
 import { Icon } from "./icons";
 import type { ModelInfo, ModelSettings } from "./types";
 import type { SupSettings, SupWorker } from "./supervisorTypes";
@@ -122,7 +123,7 @@ export function WorkerDetailsModal({ worker, onClose }: { worker: SupWorker; onC
   );
 }
 
-function modelOptions(models: ModelSettings | null, current: string): Array<{ value: string; label: string }> {
+export function modelOptions(models: ModelSettings | null, current: string): Array<{ value: string; label: string }> {
   const out: Array<{ value: string; label: string }> = [{ value: "default", label: "default（跟随全局默认）" }];
   if (models) {
     for (const p of models.providers) {
@@ -142,7 +143,7 @@ function modelOptions(models: ModelSettings | null, current: string): Array<{ va
   return out;
 }
 
-function resolvedModelInfo(models: ModelSettings | null, ref: string): ModelInfo | null {
+export function resolvedModelInfo(models: ModelSettings | null, ref: string): ModelInfo | null {
   if (!models) return null;
   let wanted = (ref || "").trim();
   if (!wanted || wanted === "default") wanted = models.default_model || "";
@@ -164,7 +165,7 @@ function resolvedModelInfo(models: ModelSettings | null, ref: string): ModelInfo
   return null;
 }
 
-function effortLabel(key: string): string {
+export function effortLabel(key: string): string {
   switch (key) {
     case "off":
     case "none":
@@ -188,18 +189,18 @@ function effortLabel(key: string): string {
   }
 }
 
-function effortLevels(model: ModelInfo | null): Array<{ key: string; label: string }> {
+export function effortLevels(model: ModelInfo | null): Array<{ key: string; label: string }> {
   const keys = Object.keys(model?.reasoning_efforts || {});
   if (keys.length === 0) return [];
   return [{ key: "", label: "默认" }, ...keys.map((key) => ({ key, label: effortLabel(key) }))];
 }
 
-function normalizeEffort(model: ModelInfo | null, saved: string): string {
+export function normalizeEffort(model: ModelInfo | null, saved: string): string {
   if (!saved) return "";
   return model?.reasoning_efforts && saved in model.reasoning_efforts ? saved : "";
 }
 
-function ModelCaps({ model, emptyLabel }: { model: ModelInfo | null; emptyLabel: string }) {
+export function ModelCaps({ model, emptyLabel }: { model: ModelInfo | null; emptyLabel: string }) {
   if (!model) {
     return (
       <div className="sup-modelcaps">
@@ -228,7 +229,7 @@ function ModelCaps({ model, emptyLabel }: { model: ModelInfo | null; emptyLabel:
   );
 }
 
-function EffortSlider({
+export function EffortSlider({
   levels,
   value,
   onChange,
@@ -531,5 +532,105 @@ export function SupervisorSettingsModal({
         </div>
       </div>
     </>
+  );
+}
+
+
+export function AddWorkspaceModal({
+  onClose,
+  onSubmit,
+}: {
+  onClose: () => void;
+  onSubmit: (path: string, name: string) => Promise<void>;
+}) {
+  const [path, setPath] = useState("");
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async () => {
+    const clean = path.trim();
+    if (!clean) {
+      setError("请填写工作空间文件夹路径。");
+      return;
+    }
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onSubmit(clean, name.trim());
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div
+      className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="新增工作空间"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modalcard sup-wsmodal">
+        <div className="modalhead">
+          <div>
+            <div className="modal-kicker">工作空间 · 新增</div>
+            <h3 className="modal-title">新增工作空间</h3>
+            <div className="tiny">填一个项目文件夹；目录不存在会自动创建，没有 .coco 会自动初始化。</div>
+          </div>
+          <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+        <div className="modalbody sup-wsmodal-body">
+          <div className="sup-field">
+            <label htmlFor="sup-ws-path">文件夹路径</label>
+            <input
+              id="sup-ws-path"
+              className="input mono"
+              value={path}
+              autoFocus
+              onChange={(e) => setPath(e.target.value)}
+              placeholder="例如 D:\projects\my-project"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void submit();
+                }
+              }}
+            />
+            <div className="tiny">支持绝对路径，也可以用 ~ 开头；同一个文件夹不会重复添加。</div>
+          </div>
+          <div className="sup-field">
+            <label htmlFor="sup-ws-name">显示名称（可选）</label>
+            <input
+              id="sup-ws-name"
+              className="input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="留空就用文件夹名"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void submit();
+                }
+              }}
+            />
+          </div>
+          {error ? <div className="sup-pf-error">{error}</div> : null}
+        </div>
+        <div className="modal-foot">
+          <button className="btn ghost" type="button" onClick={onClose}>
+            取消
+          </button>
+          <button className="btn primary" type="button" disabled={saving || !path.trim()} onClick={() => void submit()}>
+            {saving ? "正在添加…" : "添加并切换"}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

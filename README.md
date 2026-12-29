@@ -14,7 +14,7 @@ Alignment first · hard approval gate · plain-language cards · hidden worker d
 [![Release](https://img.shields.io/github/v/release/ArnoNum1/coco_agent?color=b85c38)](https://github.com/ArnoNum1/coco_agent/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](pyproject.toml)
-[![Tests: 145](https://img.shields.io/badge/tests-145-success.svg)](#development--testing)
+[![Tests: 146](https://img.shields.io/badge/tests-146-success.svg)](#development--testing)
 
 </div>
 
@@ -87,6 +87,7 @@ Plain language is enforced four ways at once: the supervisor prompt forbids code
 ### A small, focused team model
 - Fixed roles: one supervisor, one active worker per task; no org charts, role-card management, or shared task-board UI.
 - Task history lives in a simple sidebar; each task keeps its own conversation, cards, worker runs, and results on disk (`.coco/supervisor/state.json`).
+- **Multiple workspaces**: a workspace picker in the sidebar lists local workspaces, adds new ones by folder path (folder created and `.coco/` initialized automatically when missing), and switches between them; each workspace keeps its own tasks, settings and state while model provider configuration stays global.
 - If the service restarts mid-task, interrupted workers are marked stopped and the task returns to a reviewable state with a plain-language notice.
 
 ### Execution modes and safety
@@ -97,7 +98,7 @@ Plain language is enforced four ways at once: the supervisor prompt forbids code
 
 ### Models and configuration
 - Guided 3-step model configuration: built-in provider presets (DeepSeek, OpenAI, Anthropic, Gemini, Moonshot Kimi, Zhipu GLM, MiniMax M Plan) and custom providers, four protocols, write-only credentials stored locally, model discovery with search / add all / manual add, per-model vision capability (shown as a badge in model lists and pickers) and per-model thinking-strength levels, default model selection, and a one-click return to settings. Retry policies and auxiliary models keep their defaults without cluttering the UI.
-- The supervisor and the worker can each be pinned to a specific model, or follow the global default.
+- The supervisor and the worker can each be pinned to a specific model, or follow the global default; their model and thinking-strength settings are shown as two pills in the chat composer (replacing the old header model display) and each pill opens a quick editor with vision capability badges and the thinking-strength slider, plus a shortcut to model configuration.
 - REST + WebSocket API drives the focused UI (`/api/supervisor/*`, `/ws/supervisor`); the state is local and persisted in the workspace.
 
 ## Quick start
@@ -164,7 +165,7 @@ cd web && npm install && npm run build     # tsc --noEmit + vite build
 cd web && npm run dev                      # dev server with /api and /ws proxied to 127.0.0.1:8765
 ```
 
-145 pytest tests cover the supervisor engine and hard gates (dispatch rejected before approval, result card gated on a finished worker, revise/rework loops, per-step approval reject/allow, restart recovery, API/settings validation, reasoning-effort forwarding) alongside the legacy modules. Release builds run tests, build the frontend, package and smoke-test the exe in GitHub Actions.
+146 pytest tests cover the supervisor engine and hard gates (dispatch rejected before approval, result card gated on a finished worker, revise/rework loops, per-step approval reject/allow, restart recovery, multi-workspace add/switch/isolation, API/settings validation, reasoning-effort forwarding) alongside the legacy modules. Release builds run tests, build the frontend, package and smoke-test the exe in GitHub Actions.
 
 ## Documentation
 

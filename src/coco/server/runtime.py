@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ from coco.core.demo import demo_group
 from coco.core.engine import RoomEngine
 from coco.core.store import WorkspaceStore
 from coco.core.supervisor import SupervisorEngine
+from coco.workspace import init_workspace
+from coco.workspace_registry import WorkspaceRegistry
 
 Snapshot = dict[str, Any]
 
@@ -79,8 +82,22 @@ class Runtime:
             self.models = ModelRegistry.load(project_root=root)
         self.engines: dict[str, RoomEngine] = {}
         self.manager = ConnectionManager()
-        self.supervisor = SupervisorEngine(root, self.models, demo=demo)
-        self.supervisor.add_listener(self._make_supervisor_listener())
+        self._models_injected = models is not None
+        self._supervisors: dict[str, SupervisorEngine] = {}
+        self._active_workspace_id: str | None = None
+        self.registry = WorkspaceRegistry(self.models.home)
+        if demo:
+            self.supervisor = SupervisorEngine(None, self.models, demo=True)
+            self.supervisor.add_listener(self._make_supervisor_listener(self.supervisor))
+        else:
+            assert root is not None
+            store = self.store or WorkspaceStore(root)
+            entry = self.registry.find_by_path(root)
+            if entry is None:
+                entry = self.registry.add(store.workspace_name(), root)
+            self.registry.set_active(entry["id"])
+            self._active_workspace_id = entry["id"]
+            self.supervisor = self._supervisor_for(root)
 
     def _groups(self) -> list[GroupConfig]:
         if self.demo:
@@ -143,15 +160,132 @@ class Runtime:
 
         return _on_snapshot
 
-    def _make_supervisor_listener(self):
+    def _make_supervisor_listener(self, engine: SupervisorEngine):
         def _on_snapshot(snapshot: dict[str, Any]) -> None:
+            if self.supervisor is not engine:
+                return
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 return
-            loop.create_task(self.manager.broadcast("__supervisor__", {"type": "snapshot", "state": snapshot}))
+            payload = {"type": "snapshot", "state": self.decorate_supervisor(snapshot)}
+            loop.create_task(self.manager.broadcast("__supervisor__", payload))
 
         return _on_snapshot
+
+    @staticmethod
+    def _path_key(root: Path) -> str:
+        try:
+            return os.path.normcase(str(root.expanduser().resolve()))
+        except OSError:
+            return os.path.normcase(str(root))
+
+    def _supervisor_for(self, root: Path) -> SupervisorEngine:
+        key = self._path_key(root)
+        engine = self._supervisors.get(key)
+        if engine is None:
+            engine = SupervisorEngine(root, self.models, demo=False)
+            engine.add_listener(self._make_supervisor_listener(engine))
+            self._supervisors[key] = engine
+        return engine
+
+    def workspaces_payload(self) -> list[dict[str, Any]]:
+        if self.demo:
+            return []
+        active = self._active_workspace_id
+        return [
+            {"id": row["id"], "name": row["name"], "path": row["path"], "active": row["id"] == active}
+            for row in self.registry.list()
+        ]
+
+    def decorate_supervisor(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        out = dict(snapshot)
+        workspace = dict(out.get("workspace") or {})
+        if self.demo:
+            workspace.setdefault("id", None)
+            workspace.setdefault("path", "")
+            out["workspaces"] = []
+            out["active_workspace_id"] = None
+        else:
+            active = self._active_workspace_id
+            entry = self.registry.get(active) or {}
+            workspace["id"] = active
+            workspace["path"] = str(workspace.get("root") or entry.get("path") or "")
+            if not workspace.get("name") and entry.get("name"):
+                workspace["name"] = entry["name"]
+            out["workspaces"] = self.workspaces_payload()
+            out["active_workspace_id"] = active
+        out["workspace"] = workspace
+        return out
+
+    def supervisor_snapshot(self) -> dict[str, Any]:
+        return self.decorate_supervisor(self.supervisor.snapshot())
+
+    def _reload_models(self, root: Path) -> None:
+        if self._models_injected:
+            return
+        self.models = ModelRegistry.load(project_root=root)
+        for engine in self._supervisors.values():
+            engine.models = self.models
+
+    async def _activate_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
+        root = Path(entry["path"]).expanduser().resolve()
+        store = WorkspaceStore(root)
+        if not store.initialized:
+            raise ValueError(f"工作空间未初始化：{store.layout.coco_dir}（请先运行 coco init）")
+        self._reload_models(root)
+        self.registry.set_active(entry["id"])
+        self._active_workspace_id = entry["id"]
+        self.store = store
+        self.engines = {}
+        self.supervisor = self._supervisor_for(root)
+        snap = self.supervisor_snapshot()
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self.manager.broadcast("__supervisor__", {"type": "snapshot", "state": snap}))
+        except RuntimeError:
+            pass
+        return snap
+
+    async def add_workspace(self, path: str, name: str | None = None) -> dict[str, Any]:
+        if self.demo:
+            raise ValueError("演示模式不支持新增工作空间")
+        raw = str(path or "").strip()
+        if not raw:
+            raise ValueError("请填写工作空间文件夹路径")
+        candidate = Path(raw).expanduser()
+        if not candidate.is_absolute():
+            raise ValueError("请填写完整路径（例如 D:\\projects\\my-project）")
+        root = candidate.resolve()
+        if root.exists() and not root.is_dir():
+            raise ValueError("这个路径是文件，不是文件夹")
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"无法创建文件夹：{exc}") from exc
+        store = WorkspaceStore(root)
+        explicit = (name or "").strip()
+        if not store.initialized:
+            try:
+                init_workspace(root, name=explicit or root.name)
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError(f"初始化工作空间失败：{exc}") from exc
+            store = WorkspaceStore(root)
+        display = store.workspace_name() if store.initialized else (explicit or root.name)
+        entry = self.registry.find_by_path(root)
+        if entry is None:
+            entry = self.registry.add(display or explicit or root.name, root)
+        return await self._activate_entry(entry)
+
+    async def activate_workspace(self, workspace_id: str) -> dict[str, Any]:
+        if self.demo:
+            raise ValueError("演示模式不支持切换工作空间")
+        entry = self.registry.get(workspace_id)
+        if entry is None:
+            raise ValueError("找不到这个工作空间")
+        if workspace_id == self._active_workspace_id:
+            return self.supervisor_snapshot()
+        return await self._activate_entry(entry)
 
     async def start_engine(self, group_id: str) -> RoomEngine | None:
         engine = self.get_engine(group_id)
@@ -164,7 +298,12 @@ class Runtime:
             await self.start_engine(group.id)
 
     async def shutdown(self) -> None:
-        await self.supervisor.stop()
+        seen: set[int] = set()
+        for engine in [self.supervisor, *self._supervisors.values()]:
+            if id(engine) in seen:
+                continue
+            seen.add(id(engine))
+            await engine.stop()
         for engine in list(self.engines.values()):
             await engine.stop()
 

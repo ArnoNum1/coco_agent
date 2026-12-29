@@ -14,7 +14,7 @@
 [![Release](https://img.shields.io/github/v/release/ArnoNum1/coco_agent?color=b85c38)](https://github.com/ArnoNum1/coco_agent/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](pyproject.toml)
-[![Tests: 145](https://img.shields.io/badge/tests-145-success.svg)](#开发与测试)
+[![Tests: 146](https://img.shields.io/badge/tests-146-success.svg)](#开发与测试)
 
 </div>
 
@@ -87,6 +87,7 @@ stateDiagram-v2
 ### 很小很聚焦的团队模型
 - 固定角色：一个主管、每个任务同一时间一个执行工人；没有组织架构图、岗位卡管理、共享任务板界面。
 - 历史任务就在左侧简单列表里；每个任务的对话、卡片、工人执行记录和结果都保存在本地（`.coco/supervisor/state.json`）。
+- **多工作空间**：侧栏顶部新增工作空间选择器，列出本地工作空间，可按文件夹路径新增（目录不存在会自动创建、缺少 `.coco/` 会自动初始化）并随时切换；每个工作空间各自保存任务、设置和运行状态，模型服务商配置仍全局共用。
 - 服务重启时，中断的工人会被标记为已停止，任务回到可审阅状态，并用大白话提示你。
 
 ### 执行方式与安全
@@ -97,7 +98,7 @@ stateDiagram-v2
 
 ### 模型与配置
 - 三步式模型配置向导：内置供应商预设（DeepSeek、OpenAI、Anthropic、Gemini、Moonshot Kimi、智谱 GLM、MiniMax M Plan）与自定义供应商、四种协议、只写凭据本地存储、测试连接并获取模型（搜索 / 全部添加 / 手动添加）、逐模型配置视觉能力（模型列表和选择器里显示「视觉」标记）与思考强度档位、默认模型选择，以及一键返回设置页。重试策略和辅助模型保持默认值，不再堆在界面上。
-- 主管和工人可以分别指定模型，也可以跟随全局默认。
+- 主管和工人可以分别指定模型，也可以跟随全局默认；两者的模型与思考强度以两个标签显示在输入框上方（替代原来的右上角模型显示），点标签就能快速调整模型、查看视觉能力标记、拖动思考强度滑块，并保留模型配置入口。
 - 前后端通信用 REST + WebSocket（`/api/supervisor/*`、`/ws/supervisor`）；状态保存在本地工作空间。
 
 ## 快速开始
@@ -164,7 +165,7 @@ cd web && npm install && npm run build     # tsc --noEmit + vite build
 cd web && npm run dev                      # 开发服务器，/api 和 /ws 代理到 127.0.0.1:8765
 ```
 
-145 项 pytest 测试覆盖主管引擎与硬闸门（批准前派工被拒、工人完成前不能出结果卡、改方案/返工循环、每步审批拒绝/允许、重启恢复、接口与设置校验、思考强度透传）以及旧模块。发布构建会在 GitHub Actions 里跑测试、构建前端、打包并冒烟测试 exe。
+146 项 pytest 测试覆盖主管引擎与硬闸门（批准前派工被拒、工人完成前不能出结果卡、改方案/返工循环、每步审批拒绝/允许、重启恢复、多工作空间新增/切换/隔离、接口与设置校验、思考强度透传）以及旧模块。发布构建会在 GitHub Actions 里跑测试、构建前端、打包并冒烟测试 exe。
 
 ## 文档
 

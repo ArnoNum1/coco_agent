@@ -12,6 +12,7 @@ export type IconName =
   | "chevR"
   | "chevL"
   | "file"
+  | "folder"
   | "code"
   | "edit"
   | "trash"
@@ -54,6 +55,11 @@ const NODES: Record<IconName, ReactNode> = {
     <>
       <path d="M7 3h7l4 4v14H7z" />
       <path d="M14 3v4h4" />
+    </>
+  ),
+  folder: (
+    <>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
     </>
   ),
   code: <path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" />,

@@ -128,10 +128,11 @@
 
 - REST：`GET /api/supervisor/snapshot`、`POST /api/supervisor/tasks`、`POST /api/supervisor/tasks/{id}/activate`、`POST /api/supervisor/message|approve|feedback|accept|stop|approval`、`PUT /api/supervisor/settings`；WebSocket `/ws/supervisor` 推送 snapshot。
 - 前端 `web/src/SupervisorApp.tsx` 替换默认根入口：极简侧栏（历史任务/设置）+ 主管对话 + 对齐卡/工人进度/结果卡 + 详情弹窗 + 主管设置（老板偏好/执行方式/主管与工人模型）+ 新的三步式 `ModelSetupModal` 模型配置（服务商预设含 MiniMax M Plan / 自定义、接口地址与 API Key、测试连接并获取模型/全部添加/搜索勾选/手动添加、逐模型「调整」面板：显示名/上下文窗口/多模态视觉勾选/思考强度档位（`档位=接口值`）、默认模型与删除确认、一键「返回设置」且不丢失主管设置草稿）；主管设置新增「思考强度」滑块（`supervisor_reasoning_effort` / `worker_reasoning_effort`，`SupervisorEngine` 校验模型声明档位后透传给 `chat(reasoning_effort=...)`，不支持的档位自动忽略；滑块带弹簧过渡、拖拽放大光晕与气泡动画，支持点击档位/键盘方向键，遵循 `prefers-reduced-motion`），并在模型选择器和能力标签中显示「支持视觉（图片）」与思考强度档位数；旧 `SettingsModal` 不再由新界面加载。
+- 多工作空间：新增 `WorkspaceRegistry`（`$COCO_HOME/workspaces.yaml`，记录 id/name/path/active_id）；`Runtime` 缓存各工作空间的 `SupervisorEngine`，`POST /api/workspaces`（按绝对路径新增，自动建目录并 `coco init`，已存在则复用并激活）与 `POST /api/workspaces/{id}/activate`（切换活动工作空间，只让活动引擎广播快照；非活动工作空间的执行继续在后台完成并落盘）；所有 supervisor 快照统一由 `Runtime.decorate_supervisor` 附带 `workspaces` / `active_workspace_id` / `workspace.id|path`。前端左侧新增工作空间选择器 + 新增工作空间弹窗（路径/显示名）与菜单切换；`ComposerModelBar` 把右上角模型按钮移入输入框上方，显示当前工作空间的主管/工人模型与思考强度标签，点开即出现快速配置弹层（模型下拉、能力标记、思考强度滑块、应用 / 完整设置 / 模型配置）。
 - 旧群聊 React 组件保留未删，仅不再由根入口加载；旧群聊 REST/WebSocket 与 `RoomEngine` 保持兼容。
 
 ### 10.4 测试与验证
 
-- 新增 `tests/test_supervisor.py` 8 项：完整对齐→批准→工人→结果→验收、修订/返工循环、硬闸门拒绝、逐步审批拒绝/允许、重启恢复、API/设置校验、老板偏好注入、思考强度透传与不支持档位忽略；测试总数 145。
+- 新增 `tests/test_supervisor.py` 9 项：完整对齐→批准→工人→结果→验收、修订/返工循环、硬闸门拒绝、逐步审批拒绝/允许、重启恢复、API/设置校验、老板偏好注入、思考强度透传与不支持档位忽略、多工作空间新增/切换/隔离；测试总数 146。
 - 无头 Edge + 本地脚本假模型全链路：欢迎页 → 两轮对话 → 对齐卡 → 按这个做 → 工人写文件并汇报 → 结果卡 → 详情弹窗 → 验收通过；390px 手机宽度无横向溢出；截图见 `docs/assets/supervisor-*.png`。
 - 未做/限制：单工人串行；无并行多工人/多主管；工人固定工具集无 shell；新流程尚无独立 trace 子命令（旧 `coco trace` 只读群账本）；桌面 exe 已本地打包为 v0.5.0（尚未上传；GitHub 最新 Release v0.4.1 仍是旧群聊界面）。

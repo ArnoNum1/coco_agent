@@ -20,6 +20,14 @@ const jsonHeaders = { "Content-Type": "application/json" };
 
 export const supApi = {
   snapshot: () => request<SupState>("/api/supervisor/snapshot"),
+  addWorkspace: (path: string, name: string) =>
+    request<SupState>("/api/workspaces", {
+      method: "POST",
+      headers: jsonHeaders,
+      body: JSON.stringify({ path, name }),
+    }),
+  activateWorkspace: (workspaceId: string) =>
+    request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId) + "/activate", { method: "POST" }),
   newTask: () => request<SupState>("/api/supervisor/tasks", { method: "POST" }),
   activate: (taskId: string) =>
     request<SupState>("/api/supervisor/tasks/" + encodeURIComponent(taskId) + "/activate", { method: "POST" }),

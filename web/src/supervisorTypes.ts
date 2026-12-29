@@ -102,8 +102,17 @@ export interface SupSettings {
   worker_reasoning_effort: string;
 }
 
+export interface SupWorkspaceEntry {
+  id: string;
+  name: string;
+  path: string;
+  active?: boolean;
+}
+
 export interface SupState {
-  workspace: { name: string; demo: boolean; root: string };
+  workspace: { id?: string | null; name: string; demo: boolean; root: string; path?: string };
+  workspaces: SupWorkspaceEntry[];
+  active_workspace_id: string | null;
   model_configured: boolean;
   default_model: string | null;
   settings: SupSettings;

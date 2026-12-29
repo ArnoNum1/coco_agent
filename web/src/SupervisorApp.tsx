@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { ComposerModelBar } from "./ComposerModelBar";
 import { errText } from "./format";
 import { Avatar, Icon } from "./icons";
 import { MarkdownView } from "./markdown";
@@ -17,7 +18,7 @@ import type {
   SupWorker,
 } from "./supervisorTypes";
 import type { ModelCatalog, ModelSettings } from "./types";
-import { SupervisorSettingsModal, WorkerDetailsModal } from "./SupervisorModals";
+import { AddWorkspaceModal, SupervisorSettingsModal, WorkerDetailsModal } from "./SupervisorModals";
 
 function StatusPill({ status }: { status: SupTaskStatus }) {
   return <span className={"sup-status " + status}>{statusLabel(status)}</span>;
@@ -374,6 +375,8 @@ export default function SupervisorApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [addWorkspaceOpen, setAddWorkspaceOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const pendingRef = useRef(false);
   const chatRef = useRef<HTMLDivElement | null>(null);
@@ -550,6 +553,60 @@ export default function SupervisorApp() {
     }
   };
 
+  const saveAgentSettings = async (patch: Partial<SupSettings>) => {
+    if (pendingRef.current) throw new Error("正在处理中，请稍候再试");
+    pendingRef.current = true;
+    setBusy("agentcfg");
+    try {
+      const next = await supApi.saveSettings(patch);
+      setState(next);
+      showToast("模型与思考强度已更新");
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const switchWorkspace = (workspaceId: string) => {
+    setWorkspaceMenuOpen(false);
+    if (!state || workspaceId === state.active_workspace_id) return;
+    void run(
+      "workspace",
+      async () => {
+        const next = await supApi.activateWorkspace(workspaceId);
+        setDraft("");
+        setDetailsOpen(false);
+        setSettingsOpen(false);
+        setModelSettingsOpen(false);
+        api.models().then(setModels).catch(() => {});
+        return next;
+      },
+      "已切换工作空间",
+    );
+  };
+
+  const createWorkspace = async (path: string, name: string) => {
+    if (demo) throw new Error("演示模式不支持新增工作空间");
+    if (pendingRef.current) throw new Error("正在处理中，请稍候再试");
+    pendingRef.current = true;
+    setBusy("workspace");
+    try {
+      const next = await supApi.addWorkspace(path, name);
+      setState(next);
+      setDraft("");
+      setDetailsOpen(false);
+      setSettingsOpen(false);
+      setModelSettingsOpen(false);
+      setWorkspaceMenuOpen(false);
+      setAddWorkspaceOpen(false);
+      api.models().then(setModels).catch(() => {});
+      showToast("已添加工作空间「" + next.workspace.name + "」");
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
   if (!state) {
     return (
       <div className="sup-page sup-loading">
@@ -605,6 +662,80 @@ export default function SupervisorApp() {
             <div className="sup-brand-sub">主管式协作</div>
           </div>
         </div>
+        <div className="sup-wsbar">
+          <button
+            className="sup-wspicker"
+            type="button"
+            disabled={demo}
+            aria-haspopup="menu"
+            aria-expanded={workspaceMenuOpen}
+            onClick={() => setWorkspaceMenuOpen((v) => !v)}
+            title={demo ? "演示模式" : state.workspace.root || state.workspace.name}
+          >
+            <span className="sup-wsicon"><Icon name="folder" size={15} /></span>
+            <span className="sup-wsinfo">
+              <span className="sup-wskicker">工作空间</span>
+              <span className="sup-ws-name">{demo ? "演示模式" : state.workspace.name}</span>
+            </span>
+            {!demo ? (
+              <span className={"sup-wschev" + (workspaceMenuOpen ? " open" : "")}>
+                <Icon name="chevR" size={12} />
+              </span>
+            ) : null}
+          </button>
+          {!demo ? (
+            <button
+              className="sup-iconbtn sup-wsadd"
+              type="button"
+              aria-label="新增工作空间"
+              title="新增工作空间"
+              onClick={() => {
+                setWorkspaceMenuOpen(false);
+                setAddWorkspaceOpen(true);
+              }}
+            >
+              <Icon name="plus" size={15} />
+            </button>
+          ) : null}
+          {workspaceMenuOpen && !demo ? (
+            <>
+              <div className="sup-wsbackdrop" onClick={() => setWorkspaceMenuOpen(false)} />
+              <div className="sup-wsmenu" role="menu" aria-label="切换工作空间">
+                <div className="sup-wsmenu-head">切换工作空间</div>
+                {(state.workspaces || []).map((w) => (
+                  <button
+                    key={w.id}
+                    className={"sup-wsitem" + (w.id === state.active_workspace_id ? " active" : "")}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={w.id === state.active_workspace_id}
+                    onClick={() => switchWorkspace(w.id)}
+                  >
+                    <span className="sup-wsitem-check">
+                      {w.id === state.active_workspace_id ? <Icon name="check" size={12} /> : null}
+                    </span>
+                    <span className="sup-wsitem-text">
+                      <span className="sup-wsitem-name">{w.name}</span>
+                      <span className="sup-wsitem-path" title={w.path}>{w.path}</span>
+                    </span>
+                  </button>
+                ))}
+                <button
+                  className="sup-wsitem add"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setWorkspaceMenuOpen(false);
+                    setAddWorkspaceOpen(true);
+                  }}
+                >
+                  <span className="sup-wsitem-check"><Icon name="plus" size={12} /></span>
+                  <span className="sup-wsitem-text"><span className="sup-wsitem-name">新增工作空间…</span></span>
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
         <button className="sup-newbtn" type="button" disabled={demo || busy !== null || thinking} onClick={() => void run("new", () => supApi.newTask())}>
           <Icon name="plus" size={14} /> 新任务
         </button>
@@ -631,7 +762,7 @@ export default function SupervisorApp() {
         </div>
         <div className="sup-sidefoot">
           <span className="sup-wsname" title={state.workspace.root || state.workspace.name}>
-            {demo ? "演示模式" : state.workspace.name}
+            {demo ? "演示模式" : state.workspace.root || state.workspace.name}
           </span>
           <button className="sup-iconbtn" type="button" aria-label="设置" title="主管设置" onClick={openSettings}>
             <Icon name="settings" size={16} />
@@ -655,10 +786,6 @@ export default function SupervisorApp() {
               </span>
             ) : null}
           </div>
-          <button className="sup-modelbtn" type="button" onClick={openModelSettings} title="模型配置">
-            <Icon name="key" size={13} />
-            <span>{demo ? "模型配置" : state.model_configured ? "模型 " + (state.default_model || "已配置") : "未配置模型"}</span>
-          </button>
         </header>
 
         {demo ? (
@@ -777,6 +904,14 @@ export default function SupervisorApp() {
         </section>
 
         <footer className="sup-composer">
+          <ComposerModelBar
+            state={state}
+            models={models}
+            demo={demo}
+            onSave={saveAgentSettings}
+            onOpenSettings={openSettings}
+            onOpenModelSettings={openModelSettings}
+          />
           <div className="sup-inputwrap">
             <textarea
               ref={composerRef}
@@ -828,6 +963,9 @@ export default function SupervisorApp() {
           onSettingsChange={(next) => setModels(next)}
           onToast={showToast}
         />
+      ) : null}
+      {addWorkspaceOpen ? (
+        <AddWorkspaceModal onClose={() => setAddWorkspaceOpen(false)} onSubmit={createWorkspace} />
       ) : null}
       {toast ? (
         <div className="toast" key={toast.id}>

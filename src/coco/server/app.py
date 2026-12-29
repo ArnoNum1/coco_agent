@@ -93,21 +93,39 @@ def create_app(
     def _supervisor_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=400, detail=str(exc)[:400])
 
+    def _sup(rt_: Runtime, snapshot: dict[str, Any]) -> dict[str, Any]:
+        return rt_.decorate_supervisor(snapshot)
+
     @app.get("/api/supervisor/snapshot")
     def supervisor_snapshot(request: Request) -> dict[str, Any]:
-        return rt(request).supervisor.snapshot()
+        return rt(request).supervisor_snapshot()
+
+    @app.post("/api/workspaces")
+    async def add_workspace(request: Request) -> dict[str, Any]:
+        body = await request.json()
+        try:
+            return await rt(request).add_workspace(str(body.get("path") or ""), str(body.get("name") or "") or None)
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+
+    @app.post("/api/workspaces/{workspace_id}/activate")
+    async def activate_workspace(workspace_id: str, request: Request) -> dict[str, Any]:
+        try:
+            return await rt(request).activate_workspace(workspace_id)
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
 
     @app.post("/api/supervisor/tasks")
     async def supervisor_create_task(request: Request) -> dict[str, Any]:
         try:
-            return await rt(request).supervisor.create_task()
+            return _sup(rt(request), await rt(request).supervisor.create_task())
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
     @app.post("/api/supervisor/tasks/{task_id}/activate")
     async def supervisor_activate_task(task_id: str, request: Request) -> dict[str, Any]:
         try:
-            return await rt(request).supervisor.activate_task(task_id)
+            return _sup(rt(request), await rt(request).supervisor.activate_task(task_id))
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
@@ -117,7 +135,7 @@ def create_app(
         text = str(body.get("text") or "")
         task_id = str(body.get("task_id") or "") or None
         try:
-            return await rt(request).supervisor.submit_boss_message(text, task_id=task_id)
+            return _sup(rt(request), await rt(request).supervisor.submit_boss_message(text, task_id=task_id))
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
@@ -126,7 +144,7 @@ def create_app(
         body = await request.json()
         task_id = str(body.get("task_id") or "") or None
         try:
-            return await rt(request).supervisor.approve_card(task_id=task_id)
+            return _sup(rt(request), await rt(request).supervisor.approve_card(task_id=task_id))
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
@@ -137,7 +155,7 @@ def create_app(
         task_id = str(body.get("task_id") or "") or None
         kind = str(body.get("kind") or "auto")
         try:
-            return await rt(request).supervisor.submit_feedback(text, task_id=task_id, kind=kind)
+            return _sup(rt(request), await rt(request).supervisor.submit_feedback(text, task_id=task_id, kind=kind))
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
@@ -146,7 +164,7 @@ def create_app(
         body = await request.json()
         task_id = str(body.get("task_id") or "") or None
         try:
-            return await rt(request).supervisor.accept_result(task_id=task_id)
+            return _sup(rt(request), await rt(request).supervisor.accept_result(task_id=task_id))
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
@@ -155,7 +173,7 @@ def create_app(
         body = await request.json()
         task_id = str(body.get("task_id") or "") or None
         try:
-            return await rt(request).supervisor.stop_worker(task_id=task_id)
+            return _sup(rt(request), await rt(request).supervisor.stop_worker(task_id=task_id))
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
@@ -164,9 +182,10 @@ def create_app(
         body = await request.json()
         task_id = str(body.get("task_id") or "") or None
         try:
-            return await rt(request).supervisor.resolve_approval(
+            snapshot = await rt(request).supervisor.resolve_approval(
                 str(body.get("approval_id") or ""), str(body.get("decision") or ""), task_id=task_id
             )
+            return _sup(rt(request), snapshot)
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
@@ -174,7 +193,7 @@ def create_app(
     async def supervisor_settings(request: Request) -> dict[str, Any]:
         body = await request.json()
         try:
-            return await rt(request).supervisor.update_settings(body if isinstance(body, dict) else {})
+            return _sup(rt(request), await rt(request).supervisor.update_settings(body if isinstance(body, dict) else {}))
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
@@ -433,7 +452,7 @@ def create_app(
         await websocket.accept()
         await runtime.manager.connect("__supervisor__", websocket)
         try:
-            await websocket.send_json({"type": "snapshot", "state": runtime.supervisor.snapshot()})
+            await websocket.send_json({"type": "snapshot", "state": runtime.supervisor_snapshot()})
             while True:
                 await websocket.receive_text()
         except (WebSocketDisconnect, StarletteWSDisconnect, RuntimeError, ValueError):
