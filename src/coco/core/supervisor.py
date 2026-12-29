@@ -31,6 +31,13 @@ DEFAULT_BOSS_PREFERENCES = (
     "- 方案没经我点「按这个做」之前，不要派 worker 干活。"
 )
 
+LEGACY_BOSS_PREFERENCES = (
+    "- 汇报一律用大白话：先说结论，再讲原因；少用术语，必须用时顺带一句解释。\n"
+    "- 不要贴大段代码、日志或工具名；需要细节时给文件路径或简短摘要。\n"
+    "- 一次只问我一个需要我拍板的问题。\n"
+    "- 方案没经我点「按这个做」之前，不要派工人干活。"
+)
+
 SUPERVISOR_SYSTEM_PROMPT = """你是 CoCo，负责帮老板“对齐思路”和“派活验收”，不亲自写代码。
 你的工作对象只有老板（用户）和幕后的 worker；老板看不到 worker 的细节，只看你转述的大白话。
 
@@ -265,6 +272,8 @@ def _normalize_state(raw: dict[str, Any]) -> dict[str, Any]:
         for key, value in state["settings"].items():
             if key in settings and isinstance(value, str):
                 settings[key] = value
+    if settings.get("boss_preferences") == LEGACY_BOSS_PREFERENCES:
+        settings["boss_preferences"] = DEFAULT_BOSS_PREFERENCES
     state["settings"] = settings
     state["tasks"] = [_normalize_task(t) for t in (state.get("tasks") or []) if isinstance(t, dict)]
     state.setdefault("active_task_id", None)
