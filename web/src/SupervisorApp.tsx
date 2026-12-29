@@ -666,9 +666,8 @@ export default function SupervisorApp() {
           <span className="sup-logo" aria-hidden="true">
             <svg viewBox="0 0 32 32" width="32" height="32">
               <rect width="32" height="32" rx="9" fill="#fbf9f2" />
-              <rect x="7" y="9" width="18" height="4" rx="2" fill="#b4492f" />
-              <rect x="7" y="14.5" width="18" height="4" rx="2" fill="#2a1912" />
-              <rect x="7" y="20" width="18" height="4" rx="2" fill="#5c8267" />
+              <path d="M17.96 11.5A7 7 0 1 0 17.96 20.5" fill="none" stroke="#b4492f" strokeWidth="3.2" strokeLinecap="round" />
+              <path d="M24.77 12.79A4.8 4.8 0 1 0 24.77 19.21" fill="none" stroke="#2a1912" strokeWidth="2.6" strokeLinecap="round" />
             </svg>
           </span>
           <div className="sup-brand-name">CoCo_Agent</div>
