@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "./icons";
-import type { ModelSettings } from "./types";
+import type { ModelInfo, ModelSettings } from "./types";
 import type { SupSettings, SupWorker } from "./supervisorTypes";
-import { fmtClock, toolLabel } from "./supervisorLabels";
+import { fmtClock, fmtCtx, toolLabel } from "./supervisorLabels";
 
 function workerStatusLabel(status: string): string {
   switch (status) {
@@ -127,7 +128,11 @@ function modelOptions(models: ModelSettings | null, current: string): Array<{ va
     for (const p of models.providers) {
       for (const m of p.models) {
         if (!m.enabled) continue;
-        out.push({ value: p.id + "::" + m.id, label: p.name + " · " + (m.display_name || m.id) });
+        const vision = (m.input_modalities || []).includes("image");
+        out.push({
+          value: p.id + "::" + m.id,
+          label: p.name + " · " + (m.display_name || m.id) + (vision ? " · 支持视觉" : ""),
+        });
       }
     }
   }
@@ -135,6 +140,198 @@ function modelOptions(models: ModelSettings | null, current: string): Array<{ va
     out.push({ value: current, label: current + "（当前不可用）" });
   }
   return out;
+}
+
+function resolvedModelInfo(models: ModelSettings | null, ref: string): ModelInfo | null {
+  if (!models) return null;
+  let wanted = (ref || "").trim();
+  if (!wanted || wanted === "default") wanted = models.default_model || "";
+  if (!wanted) return null;
+  if (wanted.includes("::")) {
+    const parts = wanted.split("::");
+    const provider = models.providers.find((p) => p.id === parts[0]);
+    return provider?.models.find((m) => m.id === parts[1] && m.enabled) || null;
+  }
+  if (models.default_provider) {
+    const provider = models.providers.find((p) => p.id === models.default_provider);
+    const found = provider?.models.find((m) => m.id === wanted && m.enabled);
+    if (found) return found;
+  }
+  for (const provider of models.providers) {
+    const found = provider.models.find((m) => m.id === wanted && m.enabled);
+    if (found) return found;
+  }
+  return null;
+}
+
+function effortLabel(key: string): string {
+  switch (key) {
+    case "off":
+    case "none":
+      return "关闭";
+    case "minimal":
+      return "极低";
+    case "low":
+      return "低";
+    case "medium":
+    case "med":
+      return "中";
+    case "high":
+      return "高";
+    case "xhigh":
+    case "extra-high":
+      return "超高";
+    case "max":
+      return "最高";
+    default:
+      return key;
+  }
+}
+
+function effortLevels(model: ModelInfo | null): Array<{ key: string; label: string }> {
+  const keys = Object.keys(model?.reasoning_efforts || {});
+  if (keys.length === 0) return [];
+  return [{ key: "", label: "默认" }, ...keys.map((key) => ({ key, label: effortLabel(key) }))];
+}
+
+function normalizeEffort(model: ModelInfo | null, saved: string): string {
+  if (!saved) return "";
+  return model?.reasoning_efforts && saved in model.reasoning_efforts ? saved : "";
+}
+
+function ModelCaps({ model, emptyLabel }: { model: ModelInfo | null; emptyLabel: string }) {
+  if (!model) {
+    return (
+      <div className="sup-modelcaps">
+        <span className="sup-capchip muted">{emptyLabel}</span>
+      </div>
+    );
+  }
+  const efforts = Object.keys(model.reasoning_efforts || {});
+  const vision = (model.input_modalities || []).includes("image");
+  return (
+    <div className="sup-modelcaps">
+      <span className="sup-capchip">上下文 {fmtCtx(model.context_window) || model.context_window}</span>
+      {vision ? (
+        <span className="sup-capchip vision" title="支持多模态图片输入">
+          支持视觉（图片）
+        </span>
+      ) : (
+        <span className="sup-capchip muted">纯文本</span>
+      )}
+      {efforts.length > 0 ? (
+        <span className="sup-capchip">思考强度 {efforts.length} 档</span>
+      ) : (
+        <span className="sup-capchip muted">无思考强度档位</span>
+      )}
+    </div>
+  );
+}
+
+function EffortSlider({
+  levels,
+  value,
+  onChange,
+  disabled,
+}: {
+  levels: Array<{ key: string; label: string }>;
+  value: string;
+  onChange: (next: string) => void;
+  disabled?: boolean;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+  if (levels.length <= 1) return null;
+  const found = levels.findIndex((l) => l.key === value);
+  const idx = found >= 0 ? found : 0;
+  const pct = levels.length > 1 ? (idx / (levels.length - 1)) * 100 : 0;
+  const active = levels[idx];
+  const pickAt = (clientX: number) => {
+    const el = trackRef.current;
+    if (!el || disabled) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+    const ni = Math.round(ratio * (levels.length - 1));
+    const next = levels[ni];
+    if (next && next.key !== value) onChange(next.key);
+  };
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    setDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    pickAt(e.clientX);
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragging || disabled) return;
+    pickAt(e.clientX);
+  };
+  const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    setDragging(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  };
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const delta = e.key === "ArrowRight" ? 1 : -1;
+      const ni = Math.min(levels.length - 1, Math.max(0, idx + delta));
+      if (levels[ni] && levels[ni].key !== value) onChange(levels[ni].key);
+    }
+  };
+  return (
+    <div className={"sup-effort" + (dragging ? " dragging" : "") + (disabled ? " disabled" : "")}>
+      <div className="sup-effort-head">
+        <span className="sup-effort-title">思考强度</span>
+        <span className="sup-effort-value">
+          {active.label}
+          {active.key && active.label !== active.key ? " · " + active.key : ""}
+        </span>
+      </div>
+      <div
+        className="sup-effort-slider"
+        ref={trackRef}
+        role="slider"
+        aria-label="思考强度"
+        aria-valuemin={0}
+        aria-valuemax={levels.length - 1}
+        aria-valuenow={idx}
+        aria-valuetext={active.label}
+        tabIndex={disabled ? -1 : 0}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onKeyDown={onKeyDown}
+      >
+        <div className="sup-effort-rail" />
+        <div className="sup-effort-fill" style={{ width: pct + "%" }} />
+        <div className="sup-effort-knob" style={{ left: pct + "%" }}>
+          <span className="sup-effort-bubble">{active.label}</span>
+        </div>
+      </div>
+      <div className="sup-effort-ticks">
+        {levels.map((l) => (
+          <button
+            key={l.key || "default"}
+            type="button"
+            className={l.key === active.key ? "active" : ""}
+            disabled={disabled}
+            onClick={() => onChange(l.key)}
+          >
+            {l.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function SupervisorSettingsModal({
@@ -158,9 +355,18 @@ export function SupervisorSettingsModal({
   const [mode, setMode] = useState<"approve_plan" | "ask_each">(settings.execution_mode);
   const [supervisorModel, setSupervisorModel] = useState(settings.supervisor_model || "default");
   const [workerModel, setWorkerModel] = useState(settings.worker_model || "default");
+  const [supervisorEffort, setSupervisorEffort] = useState(settings.supervisor_reasoning_effort || "");
+  const [workerEffort, setWorkerEffort] = useState(settings.worker_reasoning_effort || "");
   const supOptions = modelOptions(models, supervisorModel);
   const workerOptions = modelOptions(models, workerModel);
-  const defaultModel = models && models.default_model ? models.default_model : "";
+  const supModel = resolvedModelInfo(models, supervisorModel);
+  const workerModelInfo = resolvedModelInfo(models, workerModel);
+  const supLevels = effortLevels(supModel);
+  const workerLevels = effortLevels(workerModelInfo);
+  const defaultInfo = resolvedModelInfo(models, "default");
+  const defaultModel = defaultInfo ? defaultInfo.display_name || defaultInfo.id : models && models.default_model ? models.default_model : "";
+  const supEffortValue = normalizeEffort(supModel, supervisorEffort);
+  const workerEffortValue = normalizeEffort(workerModelInfo, workerEffort);
 
   return (
     <>
@@ -231,35 +437,59 @@ export function SupervisorSettingsModal({
             </div>
 
             <div className="sup-modelrow">
-              <div className="sup-field">
-                <label htmlFor="sup-sup-model">主管模型</label>
-                <select
-                  id="sup-sup-model"
-                  className="input"
-                  value={supervisorModel}
-                  onChange={(e) => setSupervisorModel(e.target.value)}
-                >
-                  {supOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+              <div className="sup-agentcfg">
+                <div className="sup-field">
+                  <label htmlFor="sup-sup-model">主管模型</label>
+                  <select
+                    id="sup-sup-model"
+                    className="input"
+                    value={supervisorModel}
+                    disabled={demo}
+                    onChange={(e) => {
+                      setSupervisorModel(e.target.value);
+                      setSupervisorEffort("");
+                    }}
+                  >
+                    {supOptions.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <ModelCaps model={supModel} emptyLabel="还没有可用模型" />
+                {supLevels.length > 1 ? (
+                  <EffortSlider levels={supLevels} value={supEffortValue} onChange={setSupervisorEffort} disabled={demo} />
+                ) : (
+                  <div className="sup-effort-empty">当前模型没有声明思考强度档位；可以在「模型配置 → 调整」里给它添加档位。</div>
+                )}
               </div>
-              <div className="sup-field">
-                <label htmlFor="sup-worker-model">工人模型</label>
-                <select
-                  id="sup-worker-model"
-                  className="input"
-                  value={workerModel}
-                  onChange={(e) => setWorkerModel(e.target.value)}
-                >
-                  {workerOptions.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+              <div className="sup-agentcfg">
+                <div className="sup-field">
+                  <label htmlFor="sup-worker-model">工人模型</label>
+                  <select
+                    id="sup-worker-model"
+                    className="input"
+                    value={workerModel}
+                    disabled={demo}
+                    onChange={(e) => {
+                      setWorkerModel(e.target.value);
+                      setWorkerEffort("");
+                    }}
+                  >
+                    {workerOptions.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <ModelCaps model={workerModelInfo} emptyLabel="还没有可用模型" />
+                {workerLevels.length > 1 ? (
+                  <EffortSlider levels={workerLevels} value={workerEffortValue} onChange={setWorkerEffort} disabled={demo} />
+                ) : (
+                  <div className="sup-effort-empty">当前模型没有声明思考强度档位；可以在「模型配置 → 调整」里给它添加档位。</div>
+                )}
               </div>
             </div>
 
@@ -284,7 +514,16 @@ export function SupervisorSettingsModal({
               className="btn primary"
               type="button"
               disabled={saving || demo}
-              onClick={() => onSave({ boss_preferences: prefs, execution_mode: mode, supervisor_model: supervisorModel, worker_model: workerModel })}
+              onClick={() =>
+                onSave({
+                  boss_preferences: prefs,
+                  execution_mode: mode,
+                  supervisor_model: supervisorModel,
+                  worker_model: workerModel,
+                  supervisor_reasoning_effort: supLevels.some((l) => l.key === supEffortValue) ? supEffortValue : "",
+                  worker_reasoning_effort: workerLevels.some((l) => l.key === workerEffortValue) ? workerEffortValue : "",
+                })
+              }
             >
               {saving ? "保存中…" : "保存设置"}
             </button>

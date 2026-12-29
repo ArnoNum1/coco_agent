@@ -25,7 +25,18 @@ def _models(tmp_path: Path) -> ModelRegistry:
             name="Fake",
             protocol="openai-completions",
             base_url="http://127.0.0.1:9/v1",
-            models=[ModelInfo(id="m1", display_name="M1", context_window=100000, max_output_tokens=4096)],
+            models=[
+                ModelInfo(
+                    id="m1",
+                    display_name="M1",
+                    context_window=100000,
+                    max_output_tokens=4096,
+                    reasoning_efforts={
+                        "low": "low",
+                        "high": "high",
+                    },
+                )
+            ],
         ),
         api_key="sk-test-123456",
     )
@@ -48,6 +59,7 @@ class ScriptedChat:
     def __init__(self) -> None:
         self.supervisor_calls: list[dict[str, Any]] = []
         self.worker_calls: list[dict[str, Any]] = []
+        self.kwargs: list[dict[str, Any]] = []
         self.on_supervisor: Callable[[list[dict[str, Any]], list[dict[str, Any]]], LLMReply] | None = None
         self.on_worker: Callable[[list[dict[str, Any]], list[dict[str, Any]]], LLMReply] | None = None
 
@@ -58,7 +70,8 @@ class ScriptedChat:
         tools: list[dict[str, Any]] | None = None,
         **kwargs: Any,
     ) -> LLMReply:
-        del model, kwargs
+        del model
+        self.kwargs.append({"role": "supervisor" if "项目主管" in str(messages[0].get("content") or "") else "worker", **kwargs})
         names = [str((t.get("function") or {}).get("name") or "") for t in (tools or [])]
         system = str(messages[0].get("content") or "") if messages else ""
         if "项目主管" in system:
@@ -489,6 +502,58 @@ def test_settings_validation_and_preferences_in_prompt(tmp_path: Path, monkeypat
         assert snap["settings"]["supervisor_model"] == "fake::m1"
         await engine.submit_boss_message("帮我做件事")
         assert seen and "必须用大白话，先结论。" in seen[-1]
+        await engine.stop()
+
+    asyncio.run(scenario())
+
+
+def test_reasoning_effort_settings_forwarded(tmp_path: Path, monkeypatch) -> None:
+    proj = _workspace(tmp_path)
+    models = _models(tmp_path)
+    fake = ScriptedChat()
+
+    def on_supervisor(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMReply:
+        del tools
+        if messages[-1].get("role") == "tool":
+            return LLMReply(content="好。")
+        last_user = _last_user(messages)
+        if "【执行工人汇报】" in last_user:
+            return _call(
+                "submit_result_card",
+                {"conclusion": "完成", "done": "做了", "verification": "通过", "risks": "无"},
+            )
+        if "老板已点了" in last_user:
+            return _call("dispatch_worker", {"task": "干活"})
+        return _call(
+            "submit_alignment_card",
+            {"understanding": "理解", "plan": "## 方案\\n1. 一步", "risks": "无", "questions": []},
+        )
+
+    fake.on_supervisor = on_supervisor
+    fake.on_worker = lambda messages, tools: _call(
+        "report_work", {"summary": "完成", "verification": "通过", "risks": "无"}
+    )
+    monkeypatch.setattr(sup_mod, "chat", fake)
+
+    async def scenario() -> None:
+        engine = SupervisorEngine(proj, models)
+        snap = await engine.update_settings(
+            {"supervisor_reasoning_effort": "high", "worker_reasoning_effort": "low"}
+        )
+        assert snap["settings"]["supervisor_reasoning_effort"] == "high"
+        assert snap["settings"]["worker_reasoning_effort"] == "low"
+        await engine.submit_boss_message("帮我做件事")
+        assert fake.kwargs[0]["role"] == "supervisor"
+        assert fake.kwargs[0].get("reasoning_effort") == "high"
+        await engine.approve_card()
+        await _wait_for(lambda: engine.snapshot()["task"]["status"] == "reviewing")
+        worker_kwargs = [k for k in fake.kwargs if k["role"] == "worker"]
+        assert worker_kwargs and worker_kwargs[0].get("reasoning_effort") == "low"
+
+        # unsupported level for the selected model is ignored instead of failing the call
+        await engine.update_settings({"supervisor_reasoning_effort": "bogus"})
+        await engine.submit_boss_message("再问一句")
+        assert fake.kwargs[-1].get("reasoning_effort") is None
         await engine.stop()
 
     asyncio.run(scenario())

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { errText } from "./format";
 import { Icon } from "./icons";
+import { parseReasoningEfforts } from "./models";
+import { fmtCtx } from "./supervisorLabels";
 import type {
   DiscoveredModel,
   ModelCatalog,
@@ -36,14 +38,14 @@ interface DraftModel {
   max_output_tokens: number | null;
   input_modalities: string[];
   reasoning_efforts: Record<string, string>;
+  reasoning_text: string;
   enabled: boolean;
 }
 
-function fmtCtx(n: number | null | undefined): string {
-  if (!n) return "";
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1) + "M";
-  if (n >= 1000) return Math.round(n / 1000) + "k";
-  return String(n);
+function formatReasoningEfforts(map: Record<string, string> | undefined): string {
+  const entries = Object.entries(map || {});
+  if (entries.length === 0) return "";
+  return entries.map(([level, value]) => level + "=" + value).join(", ");
 }
 
 function candidateRows(res: TestResult | null): DiscoveredModel[] {
@@ -163,8 +165,8 @@ function ProviderCard({
             <span className="sup-modelchip" key={m.id}>
               {m.display_name || m.id}
               <em>{fmtCtx(m.context_window)}</em>
-              {(m.input_modalities || []).includes("image") ? <i>图片</i> : null}
-              {Object.keys(m.reasoning_efforts || {}).length > 0 ? <i>推理</i> : null}
+              {(m.input_modalities || []).includes("image") ? <i title="支持多模态视觉（图片输入）">视觉</i> : null}
+              {Object.keys(m.reasoning_efforts || {}).length > 0 ? <i title="可在主管/工人设置里调节思考强度">思考强度 {Object.keys(m.reasoning_efforts || {}).length} 档</i> : null}
             </span>
           ))
         )}
@@ -215,9 +217,11 @@ function ProviderForm({
       max_output_tokens: m.max_output_tokens,
       input_modalities: m.input_modalities && m.input_modalities.length > 0 ? m.input_modalities : ["text"],
       reasoning_efforts: m.reasoning_efforts || {},
+      reasoning_text: formatReasoningEfforts(m.reasoning_efforts || {}),
       enabled: m.enabled,
     })),
   );
+  const [editingModelKey, setEditingModelKey] = useState<number | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [discoverError, setDiscoverError] = useState("");
@@ -337,6 +341,7 @@ function ProviderForm({
       max_output_tokens: out,
       input_modalities: mods.length > 0 ? [...mods] : ["text"],
       reasoning_efforts: {},
+      reasoning_text: "",
       enabled: true,
     };
   };
@@ -362,6 +367,21 @@ function ProviderForm({
 
   const removeDraft = (idx: number) => {
     setDraft((prev) => prev.filter((_, i) => i !== idx));
+    setEditingModelKey((key) => (key === draft[idx]?.key ? null : key));
+  };
+
+  const updateDraft = (idx: number, patch: Partial<DraftModel>) => {
+    setDraft((prev) => prev.map((m, i) => (i === idx ? { ...m, ...patch } : m)));
+  };
+
+  const toggleVision = (idx: number) => {
+    setDraft((prev) =>
+      prev.map((m, i) => {
+        if (i !== idx) return m;
+        const hasImage = m.input_modalities.includes("image");
+        return { ...m, input_modalities: hasImage ? ["text"] : ["text", "image"] };
+      }),
+    );
   };
 
   const addManual = () => {
@@ -389,6 +409,7 @@ function ProviderForm({
         max_output_tokens: null,
         input_modalities: ["text"],
         reasoning_efforts: {},
+        reasoning_text: "",
         enabled: true,
       },
     ]);
@@ -432,13 +453,26 @@ function ProviderForm({
       setFormError("模型 ID 不能为空。");
       return;
     }
+    if (draft.some((m) => !Number.isFinite(m.context_window) || m.context_window <= 0)) {
+      setFormError("上下文窗口要填正整数，比如 128000。");
+      return;
+    }
+    const seenIds = new Set<string>();
+    for (const m of draft) {
+      const mid = m.id.trim();
+      if (seenIds.has(mid)) {
+        setFormError("模型 ID 重复：" + mid);
+        return;
+      }
+      seenIds.add(mid);
+    }
     const cleanModels: ModelInfo[] = draft.map((m) => ({
       id: m.id.trim(),
       display_name: m.display_name.trim() || m.id.trim(),
       context_window: m.context_window,
       max_output_tokens: m.max_output_tokens,
       input_modalities: m.input_modalities.length > 0 ? m.input_modalities : ["text"],
-      reasoning_efforts: m.reasoning_efforts || {},
+      reasoning_efforts: parseReasoningEfforts(m.reasoning_text || ""),
       enabled: m.enabled,
     }));
     const body: Record<string, unknown> = {
@@ -730,7 +764,7 @@ function ProviderForm({
                     {c.name && c.name !== c.id ? <span className="sup-cand-name">{c.name}</span> : null}
                     <span className="sup-cand-meta">
                       {ctx ? <em>{fmtCtx(ctx)}</em> : null}
-                      {mods.includes("image") ? <em>图片</em> : null}
+                      {mods.includes("image") ? <em>视觉</em> : null}
                       {added ? <em>已添加</em> : null}
                     </span>
                   </label>
@@ -796,28 +830,110 @@ function ProviderForm({
           <div className="sup-added-empty">还没有模型。先点上面的「测试连接并获取模型」，或手动填一个模型 ID。</div>
         ) : (
           <div className="sup-added-list">
-            {draft.map((m, idx) => (
-              <div className="sup-added-item" key={m.key}>
-                <div className="sup-added-main">
-                  <span className="mono sup-added-id">{m.id}</span>
-                  <span className="sup-added-meta">
-                    {fmtCtx(m.context_window) || m.context_window}
-                    {m.input_modalities.includes("image") ? " · 图片" : ""}
-                    {Object.keys(m.reasoning_efforts || {}).length > 0 ? " · 推理等级×" + Object.keys(m.reasoning_efforts).length : ""}
-                  </span>
+            {draft.map((m, idx) => {
+              const hasImage = m.input_modalities.includes("image");
+              const effortCount = Object.keys(parseReasoningEfforts(m.reasoning_text || "")).length;
+              const open = editingModelKey === m.key;
+              return (
+                <div className="sup-added-block" key={m.key}>
+                  <div className="sup-added-item">
+                    <div className="sup-added-main">
+                      <span className="mono sup-added-id">{m.id}</span>
+                      <span className="sup-added-meta">
+                        {fmtCtx(m.context_window) || m.context_window}
+                        {m.display_name && m.display_name !== m.id ? " · " + m.display_name : ""}
+                      </span>
+                      <span className="sup-added-tags">
+                        {hasImage ? <span className="sup-tag vision">视觉</span> : <span className="sup-tag muted">纯文本</span>}
+                        {effortCount > 0 ? (
+                          <span className="sup-tag">思考强度 {effortCount} 档</span>
+                        ) : (
+                          <span className="sup-tag muted">未设思考强度</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="sup-added-actions">
+                      <button
+                        className={"sup-modeledit-btn" + (open ? " active" : "")}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setEditingModelKey(open ? null : m.key)}
+                      >
+                        <Icon name="edit" size={12} /> {open ? "收起" : "调整"}
+                      </button>
+                      <button
+                        className="iconbtn"
+                        type="button"
+                        aria-label="移除模型"
+                        title="移除这个模型"
+                        disabled={disabled}
+                        onClick={() => removeDraft(idx)}
+                      >
+                        <Icon name="trash" size={13} />
+                      </button>
+                    </div>
+                  </div>
+                  {open ? (
+                    <div className="sup-modeledit">
+                      <div className="sup-pf-grid">
+                        <div className="sup-pf-field">
+                          <label htmlFor={"sup-model-name-" + m.key}>显示名（可选）</label>
+                          <input
+                            id={"sup-model-name-" + m.key}
+                            className="input"
+                            value={m.display_name}
+                            placeholder={m.id}
+                            disabled={disabled}
+                            onChange={(e) => updateDraft(idx, { display_name: e.target.value })}
+                          />
+                        </div>
+                        <div className="sup-pf-field">
+                          <label htmlFor={"sup-model-ctx-" + m.key}>上下文窗口</label>
+                          <input
+                            id={"sup-model-ctx-" + m.key}
+                            className="input"
+                            type="number"
+                            min={1}
+                            value={m.context_window}
+                            disabled={disabled}
+                            onChange={(e) => updateDraft(idx, { context_window: Math.max(0, Number(e.target.value) || 0) })}
+                          />
+                        </div>
+                        <div className="sup-pf-field wide">
+                          <label className="sup-check">
+                            <input type="checkbox" checked={hasImage} disabled={disabled} onChange={() => toggleVision(idx)} />
+                            支持多模态视觉（图片输入）
+                          </label>
+                          <div className="sup-pf-hint">勾选后，这个模型会在模型列表和主管/工人设置里显示「视觉」标记。</div>
+                        </div>
+                        <div className="sup-pf-field wide">
+                          <label htmlFor={"sup-model-effort-" + m.key}>思考强度档位（可选）</label>
+                          <input
+                            id={"sup-model-effort-" + m.key}
+                            className="input mono"
+                            value={m.reasoning_text}
+                            disabled={disabled}
+                            placeholder="例如 low=low, medium=medium, high=high；留空表示不支持"
+                            onChange={(e) => updateDraft(idx, { reasoning_text: e.target.value })}
+                          />
+                          <div className="sup-pf-hint">
+                            按「档位名=接口值」用逗号分隔；档位名会出现在主管/工人的思考强度滑块里。留空则不显示滑块。
+                            <button
+                              className="sup-linkbtn"
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => updateDraft(idx, { reasoning_text: "low=low, medium=medium, high=high" })}
+                            >
+                              填入常见档位
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
-                <button
-                  className="iconbtn"
-                  type="button"
-                  aria-label="移除模型"
-                  title="移除这个模型"
-                  disabled={disabled}
-                  onClick={() => removeDraft(idx)}
-                >
-                  <Icon name="trash" size={13} />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -841,6 +957,7 @@ export function ModelSetupModal({
   catalog,
   demo,
   onClose,
+  onBackToSettings,
   onSettingsChange,
   onToast,
 }: {
@@ -848,6 +965,7 @@ export function ModelSetupModal({
   catalog: ModelCatalog | null;
   demo: boolean;
   onClose: () => void;
+  onBackToSettings?: () => void;
   onSettingsChange: (next: ModelSettings) => void;
   onToast: (message: string) => void;
 }) {
@@ -873,7 +991,14 @@ export function ModelSetupModal({
         <div className="modalcard sup-modelcard">
           <div className="modalhead">
             <div>
-              <div className="modal-kicker">设置 · 模型</div>
+              <div className="sup-mcfg-kickerrow">
+                <div className="modal-kicker">设置 · 模型</div>
+                {onBackToSettings ? (
+                  <button className="sup-backbtn" type="button" onClick={onBackToSettings}>
+                    <Icon name="chevL" size={12} /> 返回设置
+                  </button>
+                ) : null}
+              </div>
               <h3 className="modal-title">模型配置</h3>
             </div>
             <button className="iconbtn" type="button" aria-label="关闭" onClick={onClose}>
@@ -892,7 +1017,11 @@ export function ModelSetupModal({
   for (const p of settings.providers) {
     for (const m of p.models) {
       if (!m.enabled) continue;
-      enabledModels.push({ value: p.id + "::" + m.id, label: p.name + " · " + (m.display_name || m.id) });
+      const vision = (m.input_modalities || []).includes("image");
+      enabledModels.push({
+        value: p.id + "::" + m.id,
+        label: p.name + " · " + (m.display_name || m.id) + (vision ? " · 支持视觉" : ""),
+      });
     }
   }
   const defaultVal = currentDefaultValue(settings);
@@ -945,7 +1074,14 @@ export function ModelSetupModal({
       <div className="modalcard sup-modelcard">
         <div className="modalhead">
           <div>
-            <div className="modal-kicker">设置 · 模型</div>
+            <div className="sup-mcfg-kickerrow">
+              <div className="modal-kicker">设置 · 模型</div>
+              {onBackToSettings ? (
+                <button className="sup-backbtn" type="button" onClick={onBackToSettings}>
+                  <Icon name="chevL" size={12} /> 返回设置
+                </button>
+              ) : null}
+            </div>
             <h3 className="modal-title">模型配置</h3>
             <div className="tiny">选服务商、填 API Key、获取模型并选默认模型；其它的都可以用默认值。</div>
           </div>

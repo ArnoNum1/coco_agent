@@ -98,6 +98,8 @@ export interface SupSettings {
   execution_mode: "approve_plan" | "ask_each";
   supervisor_model: string;
   worker_model: string;
+  supervisor_reasoning_effort: string;
+  worker_reasoning_effort: string;
 }
 
 export interface SupState {

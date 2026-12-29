@@ -14,7 +14,7 @@
 [![Release](https://img.shields.io/github/v/release/ArnoNum1/coco_agent?color=b85c38)](https://github.com/ArnoNum1/coco_agent/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](pyproject.toml)
-[![Tests: 144](https://img.shields.io/badge/tests-144-success.svg)](#开发与测试)
+[![Tests: 145](https://img.shields.io/badge/tests-145-success.svg)](#开发与测试)
 
 </div>
 
@@ -69,7 +69,7 @@ stateDiagram-v2
 
 <img src="docs/assets/supervisor-settings.png" alt="主管设置" width="860" />
 
-<p align="center"><sub>设置：老板偏好（大白话规矩）、执行方式（默认方案批准后放手做，或每步动手都问）、主管/工人模型选择，以及现有模型服务商与密钥配置入口。</sub></p>
+<p align="center"><sub>设置：老板偏好（大白话规矩）、执行方式（默认方案批准后放手做，或每步动手都问）、主管/工人模型选择（带视觉能力标记和类似 Codex 的滑动动画思考强度滑块），以及模型配置入口（可一键返回设置页）。</sub></p>
 
 ## 能拿它做什么
 
@@ -96,7 +96,7 @@ stateDiagram-v2
 - 工人只有固定工具集（`read`、`grep`、`git_diff`、`git_log`、`write`、`edit`、`run_tests`、`report_work`），只能操作工作区内文件，没有任意 shell 工具。
 
 ### 模型与配置
-- 复用现有模型配置：内置供应商预设（DeepSeek、OpenAI、Anthropic、Gemini、Moonshot Kimi、智谱 GLM、MiniMax M Plan）与自定义供应商、四种协议、只写凭据本地存储、模型探测、输入模态、推理等级映射、重试策略与辅助模型。
+- 三步式模型配置向导：内置供应商预设（DeepSeek、OpenAI、Anthropic、Gemini、Moonshot Kimi、智谱 GLM、MiniMax M Plan）与自定义供应商、四种协议、只写凭据本地存储、测试连接并获取模型（搜索 / 全部添加 / 手动添加）、逐模型配置视觉能力（模型列表和选择器里显示「视觉」标记）与思考强度档位、默认模型选择，以及一键返回设置页。重试策略和辅助模型保持默认值，不再堆在界面上。
 - 主管和工人可以分别指定模型，也可以跟随全局默认。
 - 前后端通信用 REST + WebSocket（`/api/supervisor/*`、`/ws/supervisor`）；状态保存在本地工作空间。
 
@@ -164,7 +164,7 @@ cd web && npm install && npm run build     # tsc --noEmit + vite build
 cd web && npm run dev                      # 开发服务器，/api 和 /ws 代理到 127.0.0.1:8765
 ```
 
-144 项 pytest 测试覆盖主管引擎与硬闸门（批准前派工被拒、工人完成前不能出结果卡、改方案/返工循环、每步审批拒绝/允许、重启恢复、接口与设置校验）以及旧模块。发布构建会在 GitHub Actions 里跑测试、构建前端、打包并冒烟测试 exe。
+145 项 pytest 测试覆盖主管引擎与硬闸门（批准前派工被拒、工人完成前不能出结果卡、改方案/返工循环、每步审批拒绝/允许、重启恢复、接口与设置校验、思考强度透传）以及旧模块。发布构建会在 GitHub Actions 里跑测试、构建前端、打包并冒烟测试 exe。
 
 ## 文档
 

@@ -196,6 +196,8 @@ def _default_settings() -> dict[str, Any]:
         "execution_mode": "approve_plan",
         "supervisor_model": "default",
         "worker_model": "default",
+        "supervisor_reasoning_effort": "",
+        "worker_reasoning_effort": "",
     }
 
 
@@ -644,7 +646,17 @@ class SupervisorEngine:
             "execution_mode": settings.get("execution_mode", "approve_plan"),
             "supervisor_model": settings.get("supervisor_model", "default"),
             "worker_model": settings.get("worker_model", "default"),
+            "supervisor_reasoning_effort": settings.get("supervisor_reasoning_effort", ""),
+            "worker_reasoning_effort": settings.get("worker_reasoning_effort", ""),
         }
+
+    @staticmethod
+    def _effort_for(model: Any, effort: Any) -> str | None:
+        clean = str(effort or "").strip()
+        if not clean or model is None:
+            return None
+        levels = getattr(getattr(model, "model", None), "reasoning_efforts", None) or {}
+        return clean if clean in levels else None
 
     def snapshot(self) -> dict[str, Any]:
         tasks = self._tasks()
@@ -965,11 +977,12 @@ class SupervisorEngine:
         self._notify()
         messages = self._build_supervisor_messages(task, trigger, extra_note)
         nudge_used = 0
+        effort = self._effort_for(model, self.state["settings"].get("supervisor_reasoning_effort"))
         try:
             for _ in range(MAX_SUPERVISOR_STEPS):
                 tools = self._supervisor_tools(task)
                 try:
-                    reply = await chat(model, messages, tools, temperature=0.2)
+                    reply = await chat(model, messages, tools, temperature=0.2, reasoning_effort=effort)
                 except LLMError as exc:
                     self._append_message(task, "system", f"主管调用模型失败：{exc}。可以直接再发一次，或检查模型配置。")
                     break
@@ -1235,6 +1248,12 @@ class SupervisorEngine:
                     if value != "default" and self.models.find_entry(value) is None:
                         raise ValueError(f"未知模型：{value}")
                     settings[key] = value
+            for key in ("supervisor_reasoning_effort", "worker_reasoning_effort"):
+                if key in data:
+                    value = str(data.get(key) or "").strip()
+                    if len(value) > 60:
+                        raise ValueError("思考强度档位太长了")
+                    settings[key] = value
             self._save()
             self._notify()
             return self.snapshot()
@@ -1379,9 +1398,10 @@ class SupervisorEngine:
             report: dict[str, Any] | None = None
             last_text = ""
             settings = self._settings_payload()
+            effort = self._effort_for(model, settings.get("worker_reasoning_effort"))
             for _ in range(MAX_WORKER_STEPS):
                 try:
-                    reply = await chat(model, messages, tools, temperature=0.2)
+                    reply = await chat(model, messages, tools, temperature=0.2, reasoning_effort=effort)
                 except LLMError as exc:
                     raise RuntimeError(f"工人调用模型失败：{exc}") from exc
                 if not reply.tool_calls:

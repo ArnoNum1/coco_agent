@@ -519,7 +519,6 @@ export default function SupervisorApp() {
   const openModelSettings = () => {
     api.models().then(setModels).catch(() => {});
     api.modelsCatalog().then(setCatalog).catch(() => {});
-    setSettingsOpen(false);
     setModelSettingsOpen(true);
   };
 
@@ -527,6 +526,14 @@ export default function SupervisorApp() {
     setModelSettingsOpen(false);
     loadSnapshot();
     api.models().then(setModels).catch(() => {});
+  };
+
+  const backToSettings = () => {
+    setModelSettingsOpen(false);
+    loadSnapshot();
+    api.models().then(setModels).catch(() => {});
+    api.modelsCatalog().then(setCatalog).catch(() => {});
+    setSettingsOpen(true);
   };
 
   const saveSettings = async (patch: Partial<SupSettings>) => {
@@ -817,6 +824,7 @@ export default function SupervisorApp() {
           demo={demo}
           catalog={catalog}
           onClose={closeModelSettings}
+          onBackToSettings={backToSettings}
           onSettingsChange={(next) => setModels(next)}
           onToast={showToast}
         />

@@ -40,6 +40,13 @@ export function toolLabel(name: string): string {
   }
 }
 
+export function fmtCtx(n: number | null | undefined): string {
+  if (!n) return "";
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1) + "M";
+  if (n >= 1000) return Math.round(n / 1000) + "k";
+  return String(n);
+}
+
 export function fmtClock(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
