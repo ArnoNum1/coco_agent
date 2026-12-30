@@ -38,7 +38,7 @@ export function WorkerDetailsModal({ worker, onClose }: { worker: SupWorker; onC
           <div>
             <div className="modal-kicker">干活详情 · 幕后过程</div>
             <h3 className="modal-title">
-              worker 记录
+              {"worker 记录" + (worker.name ? " · @" + worker.name : "") + (worker.role_name ? "（" + worker.role_name + "）" : "")}
               <span className={"sup-mini-badge " + worker.status}>{workerStatusLabel(worker.status)}</span>
             </h3>
           </div>
@@ -52,6 +52,7 @@ export function WorkerDetailsModal({ worker, onClose }: { worker: SupWorker; onC
             <div className="sup-detail-text">{worker.task || "（无）"}</div>
           </div>
           <div className="sup-detail-meta">
+            {worker.role_name ? <span className="sup-chip">角色 {worker.role_name}</span> : null}
             {worker.branch ? <span className="sup-chip">分支 {worker.branch}</span> : null}
             {worker.worktree ? <span className="sup-chip">工作区 {worker.worktree}</span> : null}
             {worker.changed_files.length > 0 ? (
@@ -427,14 +428,14 @@ export function SupervisorSettingsModal({
           </div>
           <div className="modalbody sup-settings">
             <div className="sup-field">
-              <label htmlFor="sup-prefs">老板偏好（大白话规矩）</label>
+              <label htmlFor="sup-prefs">老板偏好（可选）</label>
               <textarea
                 id="sup-prefs"
                 className="input"
-                rows={5}
+                rows={4}
                 value={prefs}
                 onChange={(e) => setPrefs(e.target.value)}
-                placeholder="比如：先说结论，少用术语；一次只问我一个问题。"
+                placeholder="可选：写你希望 CoCo 遵守的偏好"
               />
             </div>
 
@@ -450,7 +451,7 @@ export function SupervisorSettingsModal({
                     onChange={() => setMode("approve_plan")}
                   />
                   <div>
-                    <div className="sup-mode-title">方案批准后放手做（推荐）</div>
+                    <div className="sup-mode-title">放手做（推荐）</div>
                   </div>
                 </label>
                 <label className={"sup-modecard" + (mode === "ask_each" ? " active" : "")}>

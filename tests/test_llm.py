@@ -63,6 +63,77 @@ def _patch_client(monkeypatch: pytest.MonkeyPatch, fake: _FakeClient) -> None:
     monkeypatch.setattr("coco.core.llm.httpx.AsyncClient", lambda **kwargs: fake)
 
 
+class _FakeStreamResponse:
+    def __init__(self, status_code: int, lines: list[str], text: str = "") -> None:
+        self.status_code = status_code
+        self._lines = lines
+        self.text = text
+        self.headers: dict[str, str] = {}
+
+    async def aread(self) -> bytes:
+        return self.text.encode("utf-8")
+
+    async def aiter_lines(self):
+        for line in self._lines:
+            yield line
+
+
+class _FakeStreamContext:
+    def __init__(self, response: _FakeStreamResponse) -> None:
+        self.response = response
+
+    async def __aenter__(self) -> _FakeStreamResponse:
+        return self.response
+
+    async def __aexit__(self, *args: object) -> bool:
+        return False
+
+
+class _FakeStreamClient(_FakeClient):
+    def __init__(self, response: _FakeStreamResponse) -> None:
+        super().__init__()
+        self.stream_response = response
+
+    def stream(self, method: str, url: str, headers: dict[str, str] | None = None, json: dict[str, Any] | None = None, **kwargs: object):
+        del kwargs
+        self.calls.append({"method": method, "url": url, "headers": headers or {}, "json": json or {}})
+        return _FakeStreamContext(self.stream_response)
+
+
+def test_chat_streams_reasoning_and_tool_call_deltas(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = [
+        'data: {"choices":[{"delta":{"reasoning_content":"先想"}}]}',
+        'data: {"choices":[{"delta":{"reasoning_content":"一下"}}]}',
+        'data: {"choices":[{"delta":{"content":"好的"}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"submit_alignment_card","arguments":"{\\"a\\":"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]}}]}',
+        "data: [DONE]",
+    ]
+    fake = _FakeStreamClient(_FakeStreamResponse(200, lines))
+    _patch_client(monkeypatch, fake)  # type: ignore[arg-type]
+    deltas: list[tuple[str, str]] = []
+    reply = asyncio.run(
+        chat(
+            _model(),
+            [{"role": "user", "content": "hi"}],
+            on_delta=lambda kind, text: deltas.append((kind, text)),
+        )
+    )
+    assert reply.content == "好的"
+    assert reply.reasoning == "先想一下"
+    assert reply.tool_calls == [
+        {"id": "call_a", "name": "submit_alignment_card", "arguments": {"a": 1}}
+    ]
+    assert deltas == [("reasoning", "先想"), ("reasoning", "一下"), ("content", "好的")]
+    assert fake.calls[0]["json"]["stream"] is True
+
+    payload = {"choices": [{"message": {"content": "最终", "reasoning_content": "思考"}}]}
+    plain = _FakeClient(response=_FakeResponse(200, payload))
+    _patch_client(monkeypatch, plain)
+    reply2 = asyncio.run(chat(_model(), [{"role": "user", "content": "hi"}]))
+    assert reply2.reasoning == "思考"
+
+
 def test_chat_sends_openai_request_and_parses_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = {
         "choices": [

@@ -23,6 +23,7 @@ from coco.core.config import (
     ModelsConfig,
     Protocol,
     ProviderConfig,
+    SpeechConfig,
     normalize_protocol,
 )
 from coco.credentials import CredentialError, CredentialStore, mask_credential
@@ -246,6 +247,8 @@ class ModelRegistry:
             if self.config.default_model and any(m.id == self.config.default_model for m in provider.models):
                 self.config.default_model = None
                 self.config.default_provider = None
+            if self.config.speech.provider == provider_id:
+                self.config.speech = SpeechConfig()
             self.secrets.pop(provider_id, None)
             self._bump()
             self.save()
@@ -365,6 +368,42 @@ class ModelRegistry:
         if pref.provider and "::" not in ref:
             ref = pref.provider + "::" + ref
         return self.resolve(ref) or primary
+
+    def speech_settings(self) -> dict[str, Any]:
+        with self._lock:
+            speech = self.config.speech
+            provider = self.get_provider(speech.provider) if speech.provider else None
+            configured = bool(provider is not None and speech.model.strip())
+            return {
+                "provider": speech.provider,
+                "model": speech.model,
+                "configured": configured,
+            }
+
+    def set_speech_settings(self, provider: str, model: str) -> dict[str, Any]:
+        with self._lock:
+            clean_provider = (provider or "").strip()
+            clean_model = (model or "").strip()[:120]
+            if not clean_provider and not clean_model:
+                self.config.speech = SpeechConfig()
+            else:
+                if not clean_provider or not clean_model:
+                    raise ValueError("请选择服务商并填写语音识别模型")
+                if self.get_provider(clean_provider) is None:
+                    raise ValueError("找不到这个模型服务商")
+                self.config.speech = SpeechConfig(provider=clean_provider, model=clean_model)
+            self._bump()
+            self.save()
+            return self.speech_settings()
+
+    def resolve_speech(self) -> tuple[ProviderConfig, str, str] | None:
+        with self._lock:
+            speech = self.config.speech
+            provider = self.get_provider(speech.provider) if speech.provider else None
+            model = speech.model.strip()
+            if provider is None or not model:
+                return None
+            return provider, model, self._key_for_provider(provider)
 
     def masked(self) -> dict[str, Any]:
         with self._lock:

@@ -6,240 +6,19 @@ import { Avatar, Icon } from "./icons";
 import { MarkdownView } from "./markdown";
 import { ModelSetupModal } from "./ModelSetupModal";
 import { supApi } from "./supervisorApi";
-import { fmtClock, statusLabel, toolLabel } from "./supervisorLabels";
+import { fmtClock, toolLabel } from "./supervisorLabels";
 import type {
   SupApproval,
-  SupCard,
-  SupResult,
   SupSettings,
   SupState,
-  SupTaskStatus,
   SupTaskView,
   SupWorker,
 } from "./supervisorTypes";
 import type { ModelCatalog, ModelSettings } from "./types";
+import { RolePanel } from "./RolePanel";
 import { AddWorkspaceModal, SupervisorSettingsModal, WorkerDetailsModal } from "./SupervisorModals";
+import { ThinkingTrace } from "./ThinkingTrace";
 import { WorkspaceTree } from "./WorkspaceTree";
-
-function StatusPill({ status }: { status: SupTaskStatus }) {
-  return <span className={"sup-status " + status}>{statusLabel(status)}</span>;
-}
-
-function AlignmentCard({
-  card,
-  demo,
-  blocked,
-  onApprove,
-  onFeedback,
-  onAsk,
-}: {
-  card: SupCard;
-  demo: boolean;
-  blocked: boolean;
-  onApprove: () => void;
-  onFeedback: (text: string, kind: "revise" | "rework") => void | Promise<void>;
-  onAsk: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const pending = card.status === "pending";
-  const disabled = demo || blocked;
-  const submit = async () => {
-    const clean = text.trim();
-    if (!clean || disabled) return;
-    await onFeedback(clean, "revise");
-    setOpen(false);
-    setText("");
-  };
-  return (
-    <div className={"sup-card align-card" + (pending ? "" : " approved")}>
-      <div className="sup-card-head">
-        <div>
-          <div className="sup-card-kicker">对齐方案 · {pending ? "等你拍板" : "已批准"}</div>
-          <div className="sup-card-title">{pending ? "先跟你对一下" : "方案已批准"}</div>
-        </div>
-        <span className={"sup-badge " + (pending ? "pending" : "ok")}>{pending ? "待你确认" : "已批准"}</span>
-      </div>
-      <div className="sup-card-section">
-        <div className="sup-section-label">我的理解</div>
-        <div className="sup-section-text">{card.understanding || "（无）"}</div>
-      </div>
-      <div className="sup-card-section">
-        <div className="sup-section-label">打算怎么做</div>
-        <div className="sup-plan-box">
-          <MarkdownView text={card.plan || "（无）"} />
-        </div>
-      </div>
-      <div className="sup-card-section">
-        <div className="sup-section-label">风险与影响</div>
-        <div className="sup-section-text">{card.risks || "（无）"}</div>
-      </div>
-      {card.questions && card.questions.length > 0 ? (
-        <div className="sup-card-section">
-          <div className="sup-section-label">需要你拍板</div>
-          <ul className="sup-questions">
-            {card.questions.map((q, i) => (
-              <li key={i}>{q}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {pending ? (
-        <>
-          <div className="sup-card-actions">
-            <button className="btn primary" type="button" disabled={disabled} onClick={onApprove} title={demo ? "演示模式仅展示界面" : undefined}>
-              按这个做
-            </button>
-            <button className={"btn ghost" + (open ? " active" : "")} type="button" disabled={disabled} onClick={() => setOpen((v) => !v)}>
-              再改改
-            </button>
-            <button className="sup-linkbtn" type="button" disabled={demo} onClick={onAsk}>
-              还有个问题
-            </button>
-          </div>
-          {open ? (
-            <div className="sup-feedback">
-              <textarea
-                className="input"
-                rows={2}
-                value={text}
-                disabled={disabled}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="哪里不对？用大白话告诉我，比如：别动登录页，只修掉线。"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void submit();
-                  }
-                }}
-              />
-              <div className="sup-feedback-actions">
-                <button className="btn primary sm" type="button" disabled={disabled || !text.trim()} onClick={() => void submit()}>
-                  发给 CoCo
-                </button>
-                <button className="btn ghost sm" type="button" onClick={() => setOpen(false)}>
-                  先不改
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </>
-      ) : null}
-    </div>
-  );
-}
-
-function ResultCard({
-  result,
-  demo,
-  blocked,
-  hasWorker,
-  onAccept,
-  onFeedback,
-  onDetails,
-}: {
-  result: SupResult;
-  demo: boolean;
-  blocked: boolean;
-  hasWorker: boolean;
-  onAccept: () => void;
-  onFeedback: (text: string, kind: "revise" | "rework") => void | Promise<void>;
-  onDetails: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const pending = result.status === "pending";
-  const disabled = demo || blocked;
-  const submit = async () => {
-    const clean = text.trim();
-    if (!clean || disabled) return;
-    await onFeedback(clean, "rework");
-    setOpen(false);
-    setText("");
-  };
-  return (
-    <div className={"sup-card result-card" + (pending ? "" : " accepted")}>
-      <div className="sup-card-head">
-        <div>
-          <div className="sup-card-kicker">结果汇报 · {pending ? "等你验收" : "已验收"}</div>
-          <div className="sup-card-title">{result.conclusion || "（没有结论）"}</div>
-        </div>
-        <span className={"sup-badge " + (pending ? "pending" : "ok")}>{pending ? "待验收" : "已验收"}</span>
-      </div>
-      <div className="sup-result-grid">
-        <div className="sup-card-section">
-          <div className="sup-section-label">做了什么</div>
-          <div className="sup-section-text">{result.done || "（无）"}</div>
-        </div>
-        <div className="sup-card-section">
-          <div className="sup-section-label">验证结果</div>
-          <div className="sup-section-text">{result.verification || "（无）"}</div>
-        </div>
-        <div className="sup-card-section">
-          <div className="sup-section-label">剩余风险</div>
-          <div className="sup-section-text">{result.risks || "（无）"}</div>
-        </div>
-        {result.next_step ? (
-          <div className="sup-card-section">
-            <div className="sup-section-label">下一步建议</div>
-            <div className="sup-section-text">{result.next_step}</div>
-          </div>
-        ) : null}
-      </div>
-      {pending ? (
-        <>
-          <div className="sup-card-actions">
-            <button className="btn primary" type="button" disabled={disabled} onClick={onAccept} title={demo ? "演示模式仅展示界面" : undefined}>
-              验收通过
-            </button>
-            <button className={"btn ghost" + (open ? " active" : "")} type="button" disabled={disabled} onClick={() => setOpen((v) => !v)}>
-              返工
-            </button>
-            {hasWorker ? (
-              <button className="sup-linkbtn" type="button" onClick={onDetails}>
-                查看干活详情
-              </button>
-            ) : null}
-          </div>
-          {open ? (
-            <div className="sup-feedback">
-              <textarea
-                className="input"
-                rows={2}
-                value={text}
-                disabled={disabled}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="哪里不满意？告诉我怎么返工，比如：再加一条测试，别动缓存。"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void submit();
-                  }
-                }}
-              />
-              <div className="sup-feedback-actions">
-                <button className="btn primary sm" type="button" disabled={disabled || !text.trim()} onClick={() => void submit()}>
-                  让 CoCo 返工
-                </button>
-                <button className="btn ghost sm" type="button" onClick={() => setOpen(false)}>
-                  先不返工
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </>
-      ) : (
-        <div className="sup-card-actions">
-          {hasWorker ? (
-            <button className="sup-linkbtn" type="button" onClick={onDetails}>
-              查看干活详情
-            </button>
-          ) : null}
-        </div>
-      )}
-    </div>
-  );
-}
 
 function WorkerCard({
   worker,
@@ -256,20 +35,22 @@ function WorkerCard({
 }) {
   const latest = worker.steps.length > 0 ? worker.steps[worker.steps.length - 1] : null;
   const working = worker.status === "working";
+  const handle = worker.name ? "@" + worker.name : "worker";
   const title =
     worker.status === "working"
-      ? "worker 正在干活"
+      ? handle + " 正在干活"
       : worker.status === "stopped"
-        ? "worker 已停止"
+        ? handle + " 已停止"
         : worker.status === "failed"
-          ? "worker 执行失败"
-          : "worker 已经干完了";
+          ? handle + " 执行失败"
+          : handle + " 已经干完了";
   return (
-    <div className={"sup-worker-card " + worker.status}>
+    <div className={"sup-worker-card " + worker.status} data-worker-name={worker.name || ""}>
       <div className="sup-worker-head">
         <div className="sup-worker-title">
           {working ? <span className="spin" /> : <Icon name={worker.status === "failed" ? "alert" : "check"} size={13} />}
           <span>{title}</span>
+          {worker.role_name ? <span className="sup-worker-role">{worker.role_name}</span> : null}
           {working ? <span className="sup-worker-count">第 {worker.steps.length} 步</span> : null}
         </div>
         <div className="sup-worker-actions">
@@ -290,12 +71,11 @@ function WorkerCard({
               最近动作：{toolLabel(latest.tool)} {latest.args ? "· " + latest.args : ""}
             </>
           ) : (
-            "worker 刚开始，正在读代码…"
+            handle + " 刚开始，正在读代码…"
           )}
         </div>
       ) : null}
       {worker.status === "failed" ? <div className="sup-worker-line danger">出错了：{worker.error || "未知错误"}</div> : null}
-      {worker.status === "done" ? <div className="sup-worker-line">CoCo 正在把结果翻成大白话…</div> : null}
     </div>
   );
 }
@@ -313,12 +93,14 @@ function ApprovalCard({
 }) {
   const tool = approval.tool || "";
   const detail = approval.detail || "";
+  const handle = approval.worker_name ? "@" + approval.worker_name : "worker";
+  const rolePart = approval.worker_role ? "（" + approval.worker_role + "）" : "";
   return (
-    <div className="sup-card approval-card">
+    <div className="sup-card approval-card" data-worker-name={approval.worker_name || ""}>
       <div className="sup-card-head">
         <div>
-          <div className="sup-card-kicker">worker 申请动手 · 等你点头</div>
-          <div className="sup-card-title">worker 想执行一步操作</div>
+          <div className="sup-card-kicker">{handle + rolePart + " 申请动手 · 等你点头"}</div>
+          <div className="sup-card-title">{handle + " 想执行一步操作"}</div>
         </div>
         <span className="sup-badge pending">待你批准</span>
       </div>
@@ -378,7 +160,7 @@ function Welcome() {
     <div className="sup-welcome">
       <WelcomeArt />
       <h2>我是 CoCo</h2>
-      <p>你只管用大白话说要做什么。我先跟你把事对齐，你点「按这个做」之后，我再去派活；干完用人话向你汇报。</p>
+      <p>你只管用大白话说要做什么。我先跟你聊清楚，你同意开工之后，我再去派活；干完用人话向你汇报。</p>
     </div>
   );
 }
@@ -406,13 +188,38 @@ export default function SupervisorApp() {
   const [draft, setDraft] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [detailsWorkerId, setDetailsWorkerId] = useState<string | null>(null);
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Record<string, boolean>>({});
   const [addWorkspaceOpen, setAddWorkspaceOpen] = useState(false);
+  const [rolesOpen, setRolesOpen] = useState(false);
+  const [modeOpen, setModeOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const pendingRef = useRef(false);
   const chatRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
+  const voiceAliveRef = useRef(true);
+
+  useEffect(() => {
+    voiceAliveRef.current = true;
+    return () => {
+      voiceAliveRef.current = false;
+      const rec = recorderRef.current;
+      if (rec && rec.state !== "inactive") {
+        try {
+          rec.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     toastSeq.current += 1;
@@ -491,10 +298,13 @@ export default function SupervisorApp() {
   const task: SupTaskView | null = state?.task ?? null;
   const demo = Boolean(state?.workspace.demo);
   const hasWorkspace = demo || Boolean(state?.workspace.id);
-  const thinking = Boolean(state?.thinking) || busy === "message" || busy === "approve" || busy === "feedback";
-  const workerWorking = task?.worker?.status === "working";
+  const thinking = Boolean(state?.thinking) || busy === "message";
+  const workers = task?.workers ?? (task?.worker ? [task.worker] : []);
+  const workingWorkers = workers.filter((w) => w.status === "working");
+  const workingCount = workingWorkers.length;
+  const workerWorking = workingCount > 0;
   const blocked = demo || busy !== null || Boolean(state?.thinking);
-  const composerBlocked = demo || thinking || busy !== null || workerWorking;
+  const composerBlocked = demo || thinking || busy !== null;
 
   useEffect(() => {
     const el = chatRef.current;
@@ -502,18 +312,15 @@ export default function SupervisorApp() {
   }, [
     task?.id,
     task?.messages.length,
-    task?.card?.id,
-    task?.card?.status,
-    task?.worker?.status,
-    task?.worker?.steps.length,
-    task?.result?.id,
-    task?.result?.status,
+    task?.workers?.map((w) => w.id + ":" + w.status + ":" + w.steps.length).join(","),
     task?.thinking,
-    task?.pending_approval?.id,
+    task?.thinking_reasoning?.length,
+    task?.thinking_steps?.length,
+    task?.pending_approvals?.length,
   ]);
 
   useEffect(() => {
-    setDetailsOpen(false);
+    setDetailsWorkerId(null);
   }, [task?.id]);
 
   useEffect(() => {
@@ -562,9 +369,103 @@ export default function SupervisorApp() {
 
   const send = async () => {
     const text = draft.trim();
-    if (!text || composerBlocked) return;
+    if (!text || composerBlocked || recording || transcribing) return;
     setDraft("");
     await run("message", () => supApi.message(text, task?.id));
+  };
+
+  const changeExecutionMode = async (mode: "approve_plan" | "ask_each") => {
+    setModeOpen(false);
+    if (demo || !state || state.settings.execution_mode === mode) return;
+    if (pendingRef.current) {
+      showToast("正在处理中，请稍候再试");
+      return;
+    }
+    pendingRef.current = true;
+    setBusy("mode");
+    try {
+      const next = await supApi.saveSettings({ execution_mode: mode });
+      setState(next);
+    } catch (e) {
+      showToast(errText(e));
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const startRecording = async () => {
+    if (composerBlocked || transcribing || recording) return;
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      showToast("当前环境不支持语音输入");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        if (streamRef.current === stream) streamRef.current = null;
+        recorderRef.current = null;
+        setRecording(false);
+        if (!voiceAliveRef.current) return;
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        chunksRef.current = [];
+        if (blob.size < 200) {
+          showToast("录音太短");
+          return;
+        }
+        setTranscribing(true);
+        api
+          .transcribeAudio(blob)
+          .then((text) => {
+            if (!voiceAliveRef.current) return;
+            const clean = (text || "").trim();
+            if (!clean) {
+              showToast("没有识别到语音内容");
+              return;
+            }
+            setDraft((prev) => (prev.trim() ? prev.trimEnd() + " " : "") + clean);
+            composerRef.current?.focus();
+          })
+          .catch((e) => {
+            if (voiceAliveRef.current) showToast(errText(e));
+          })
+          .finally(() => {
+            if (voiceAliveRef.current) setTranscribing(false);
+          });
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch (e) {
+      const err = e as { name?: string };
+      showToast(err?.name === "NotAllowedError" ? "没有麦克风权限" : "无法打开麦克风");
+    }
+  };
+
+  const stopRecording = () => {
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        setRecording(false);
+      }
+    } else {
+      setRecording(false);
+    }
+  };
+
+  const toggleRecording = () => {
+    if (recording) stopRecording();
+    else void startRecording();
   };
 
   const openSettings = () => {
@@ -637,7 +538,7 @@ export default function SupervisorApp() {
       const next = await supApi.addWorkspace(path, name);
       setState(next);
       setDraft("");
-      setDetailsOpen(false);
+      setDetailsWorkerId(null);
       setSettingsOpen(false);
       setModelSettingsOpen(false);
       setAddWorkspaceOpen(false);
@@ -656,7 +557,7 @@ export default function SupervisorApp() {
     void run("workspace", async () => {
       const next = await supApi.openWorkspace(workspaceId);
       setDraft("");
-      setDetailsOpen(false);
+      setDetailsWorkerId(null);
       setSettingsOpen(false);
       setModelSettingsOpen(false);
       return next;
@@ -670,7 +571,7 @@ export default function SupervisorApp() {
     void run("workspace", async () => {
       const next = await supApi.openWorkspace(workspaceId, taskId);
       setDraft("");
-      setDetailsOpen(false);
+      setDetailsWorkerId(null);
       setSettingsOpen(false);
       setModelSettingsOpen(false);
       return next;
@@ -685,7 +586,7 @@ export default function SupervisorApp() {
       const next = await supApi.newTask();
       setState(next);
       setDraft("");
-      setDetailsOpen(false);
+      setDetailsWorkerId(null);
       if (next.active_workspace_id) expandWorkspace(next.active_workspace_id);
     } catch (e) {
       showToast(errText(e));
@@ -745,6 +646,134 @@ export default function SupervisorApp() {
     }
   };
 
+  const renameConversation = async (workspaceId: string, taskId: string, title: string): Promise<boolean> => {
+    if (demo) {
+      showToast("演示模式不支持重命名对话");
+      return false;
+    }
+    if (pendingRef.current) {
+      showToast("正在处理中，请稍候再试");
+      return false;
+    }
+    if (state?.thinking && state.active_workspace_id === workspaceId && task?.id === taskId) {
+      showToast("CoCo 正在思考，请稍候再试");
+      return false;
+    }
+    pendingRef.current = true;
+    setBusy("conversation");
+    try {
+      const next = await supApi.renameConversation(workspaceId, taskId, title);
+      setState(next);
+      showToast("已重命名对话");
+      return true;
+    } catch (e) {
+      showToast(errText(e));
+      return false;
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const archiveConversation = async (workspaceId: string, taskId: string): Promise<boolean> => {
+    if (demo) {
+      showToast("演示模式不支持归档对话");
+      return false;
+    }
+    if (pendingRef.current) {
+      showToast("正在处理中，请稍候再试");
+      return false;
+    }
+    const wasCurrent = state?.active_workspace_id === workspaceId && task?.id === taskId;
+    if (wasCurrent && state?.thinking) {
+      showToast("CoCo 正在思考，请稍候再试");
+      return false;
+    }
+    pendingRef.current = true;
+    setBusy("conversation");
+    try {
+      const next = await supApi.archiveConversation(workspaceId, taskId);
+      setState(next);
+      if (wasCurrent) {
+        setDraft("");
+        setDetailsWorkerId(null);
+        setSettingsOpen(false);
+        setModelSettingsOpen(false);
+        if (next.active_workspace_id) expandWorkspace(next.active_workspace_id);
+      }
+      showToast("对话已归档");
+      return true;
+    } catch (e) {
+      showToast(errText(e));
+      return false;
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const deleteConversation = async (workspaceId: string, taskId: string): Promise<boolean> => {
+    if (demo) {
+      showToast("演示模式不支持删除对话");
+      return false;
+    }
+    if (pendingRef.current) {
+      showToast("正在处理中，请稍候再试");
+      return false;
+    }
+    const wasCurrent = state?.active_workspace_id === workspaceId && task?.id === taskId;
+    if (wasCurrent && state?.thinking) {
+      showToast("CoCo 正在思考，请稍候再试");
+      return false;
+    }
+    pendingRef.current = true;
+    setBusy("conversation");
+    try {
+      const next = await supApi.deleteConversation(workspaceId, taskId);
+      setState(next);
+      if (wasCurrent) {
+        setDraft("");
+        setDetailsWorkerId(null);
+        setSettingsOpen(false);
+        setModelSettingsOpen(false);
+        if (next.active_workspace_id) expandWorkspace(next.active_workspace_id);
+      }
+      showToast("已删除对话");
+      return true;
+    } catch (e) {
+      showToast(errText(e));
+      return false;
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const setRoleParallel = async (roleId: string, maxParallel: number): Promise<boolean> => {
+    if (demo) {
+      showToast("演示模式不支持修改角色");
+      return false;
+    }
+    if (pendingRef.current) {
+      showToast("正在处理中，请稍候再试");
+      return false;
+    }
+    pendingRef.current = true;
+    setBusy("role");
+    try {
+      const next = await supApi.setRoleParallel(roleId, maxParallel);
+      setState(next);
+      showToast("并行度上限已更新");
+      return true;
+    } catch (e) {
+      showToast(errText(e));
+      return false;
+    } finally {
+      pendingRef.current = false;
+      setBusy(null);
+    }
+  };
+
   const deleteWorkspace = async (workspaceId: string): Promise<boolean> => {
     if (demo) {
       showToast("演示模式不支持删除工作空间");
@@ -762,7 +791,7 @@ export default function SupervisorApp() {
       setState(next);
       if (wasCurrent) {
         setDraft("");
-        setDetailsOpen(false);
+        setDetailsWorkerId(null);
         setSettingsOpen(false);
         setModelSettingsOpen(false);
         api.models().then(setModels).catch(() => {});
@@ -799,27 +828,24 @@ export default function SupervisorApp() {
     );
   }
 
-  const card = task?.card ?? null;
-  const result = task?.result ?? null;
-  const worker = task?.worker ?? null;
-  const pendingApproval = task?.pending_approval ?? null;
-  const showWorkerCard = Boolean(worker && (worker.status !== "done" || !result));
+  const activeWorkerCards = workers.filter((w) => w.status === "working" || w.status === "failed");
+  const finishedWorkers = workers.filter((w) => w.status !== "working" && w.status !== "failed");
+  const pendingApprovals = task?.pending_approvals ?? (task?.pending_approval ? [task.pending_approval] : []);
+  const detailsWorker = detailsWorkerId ? workers.find((w) => w.id === detailsWorkerId) ?? null : null;
   const placeholder = demo
     ? "演示模式仅展示界面；配置模型后可体验完整对话。"
-    : workerWorking
-      ? "worker 正在干活…"
-      : thinking
-        ? "CoCo 正在想…"
-        : task?.status === "done"
-          ? "输入新目标开启新对话…"
-          : !task || task.status === "aligning"
-            ? "跟 CoCo 说你想做什么……"
-            : task.status === "awaiting_approval"
-              ? "还有要改的？直接告诉 CoCo……"
-              : "还有别的要求？直接告诉 CoCo……";
+    : thinking
+      ? "CoCo 正在想…"
+      : task?.status === "done"
+        ? "输入新目标开启新对话…"
+        : workingCount > 1
+          ? workingCount + " 个 worker 正在干活，也可以继续跟 CoCo 说……"
+          : workerWorking
+            ? "worker 正在干活，也可以继续跟 CoCo 说……"
+            : "跟 CoCo 说你想做什么……";
 
   return (
-    <div className="sup-page">
+    <div className={"sup-page" + (hasWorkspace ? "" : " sup-no-workspace")}>
       <aside className="sup-side">
         <div className="sup-brand">
           <span className="sup-logo" aria-hidden="true">
@@ -851,6 +877,9 @@ export default function SupervisorApp() {
           onOpenConversation={openConversation}
           onRename={renameWorkspace}
           onDelete={deleteWorkspace}
+          onRenameConversation={renameConversation}
+          onArchiveConversation={archiveConversation}
+          onDeleteConversation={deleteConversation}
         />
         <div className="sup-sidefoot">
           {!demo ? (
@@ -879,8 +908,9 @@ export default function SupervisorApp() {
       <main className="sup-main">
         <header className="sup-top">
           <div className="sup-top-main">
-            <h1>{!hasWorkspace ? "选择工作空间" : task ? task.title : "新对话"}</h1>
-            {task && hasWorkspace ? <StatusPill status={task.status} /> : null}
+            <h1>
+              <span className="sup-top-title">{!hasWorkspace ? "选择工作空间" : task ? task.title : "新对话"}</span>
+            </h1>
             {hasWorkspace && state.thinking ? (
               <span className="sup-thinking">
                 <span className="spin" /> CoCo 思考中
@@ -888,10 +918,17 @@ export default function SupervisorApp() {
             ) : null}
             {workerWorking ? (
               <span className="sup-thinking">
-                <span className="spin" /> worker 干活中
+                <span className="spin" /> {workingCount > 1 ? workingCount + " 个 worker 干活中" : "worker 干活中"}
               </span>
             ) : null}
           </div>
+          {hasWorkspace ? (
+            <button className="sup-rolebtn" type="button" aria-label="显示成员" onClick={() => setRolesOpen((v) => !v)}>
+              <Icon name="users" size={14} />
+              <span>成员</span>
+              <span className="sup-rolebtn-count">{(state.roles?.length || 0) + 1}</span>
+            </button>
+          ) : null}
         </header>
 
         {demo ? (
@@ -934,120 +971,165 @@ export default function SupervisorApp() {
                 ),
               )}
 
-              {card && (card.status === "pending" || (!result && task.status !== "aligning")) ? (
-                <AlignmentCard
-                  key={card.id}
-                  card={card}
-                  demo={demo}
-                  blocked={blocked}
-                  onApprove={() => {
-                    if (!task) return;
-                    void run("approve", () => supApi.approve(task.id));
-                  }}
-                  onFeedback={(text, kind) => {
-                    if (!task) return;
-                    return run("feedback", () => supApi.feedback(text, task.id, kind));
-                  }}
-                  onAsk={() => composerRef.current?.focus()}
-                />
-              ) : null}
-
-              {worker && showWorkerCard ? (
+              {activeWorkerCards.map((w) => (
                 <WorkerCard
-                  worker={worker}
+                  key={w.id}
+                  worker={w}
                   demo={demo}
                   blocked={blocked}
                   onStop={() => {
                     if (!task) return;
-                    void run("stop", () => supApi.stop(task.id), "已停止 worker");
+                    void run("stop", () => supApi.stop(task.id, w.id), "已停止 @" + (w.name || "worker"));
                   }}
-                  onDetails={() => setDetailsOpen(true)}
+                  onDetails={() => setDetailsWorkerId(w.id)}
                 />
-              ) : null}
+              ))}
 
-              {pendingApproval ? (
+              {pendingApprovals.map((approval) => (
                 <ApprovalCard
-                  approval={pendingApproval}
+                  key={approval.id}
+                  approval={approval}
                   demo={demo}
                   blocked={blocked}
                   onDecision={(decision) => {
                     if (!task) return;
-                    void run("approval", () => supApi.approval(task.id, pendingApproval.id, decision), decision === "approved" ? "已允许这一步" : "已拒绝这一步");
+                    void run(
+                      "approval",
+                      () => supApi.approval(task.id, approval.id, decision),
+                      decision === "approved" ? "已允许这一步" : "已拒绝这一步",
+                    );
                   }}
                 />
-              ) : null}
+              ))}
 
-              {result ? (
-                <ResultCard
-                  key={result.id}
-                  result={result}
-                  demo={demo}
-                  blocked={blocked}
-                  hasWorker={Boolean(worker)}
-                  onAccept={() => {
-                    if (!task) return;
-                    void run("accept", () => supApi.accept(task.id), "已验收通过");
-                  }}
-                  onFeedback={(text, kind) => {
-                    if (!task) return;
-                    return run("feedback", () => supApi.feedback(text, task.id, kind));
-                  }}
-                  onDetails={() => setDetailsOpen(true)}
-                />
-              ) : null}
-
-              {state.thinking || (thinking && busy !== null) ? (
-                <div className="sup-msg supervisor">
-                  <Avatar text="C" color="#b4492f" />
-                  <div className="sup-bubble sup-thinking-bubble">
-                    <span className="spin" /> {worker && worker.status === "done" && !result && !card ? "CoCo 正在整理结果…" : "CoCo 正在想…"}
-                  </div>
+              {finishedWorkers.length > 0 ? (
+                <div className="sup-workerlinks">
+                  {finishedWorkers.map((w) => (
+                    <button
+                      className="sup-workerlink"
+                      key={w.id}
+                      type="button"
+                      onClick={() => setDetailsWorkerId(w.id)}
+                    >
+                      <Icon name="code" size={13} />
+                      <span>{"查看 @" + (w.name || "worker") + " 干活详情"}</span>
+                    </button>
+                  ))}
                 </div>
               ) : null}
+
+              <ThinkingTrace
+                thinking={Boolean(thinking)}
+                steps={task.thinking || !thinking ? task.thinking_steps || [] : []}
+                reasoning={task.thinking || !thinking ? task.thinking_reasoning || "" : ""}
+                elapsedMs={task.thinking || !thinking ? task.thinking_elapsed_ms || 0 : 0}
+              />
             </>
           )}
         </section>
 
         {hasWorkspace ? (
           <footer className="sup-composer">
-            <ComposerModelBar
-            state={state}
-            models={models}
-            demo={demo}
-            onSave={saveAgentSettings}
-            onOpenSettings={openSettings}
-            onOpenModelSettings={openModelSettings}
-          />
-          <div className="sup-inputwrap">
-            <textarea
-              ref={composerRef}
-              value={draft}
-              disabled={composerBlocked}
-              rows={1}
-              placeholder={placeholder}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
-            />
-              <button
-                className="sup-send"
-                type="button"
-                aria-label="发送"
-                disabled={composerBlocked || !draft.trim()}
-                onClick={() => void send()}
-              >
-                {busy === "message" ? <span className="spin" /> : <Icon name="send" size={17} />}
-              </button>
+            <div className={"sup-inputwrap" + (recording ? " recording" : "")}>
+              <textarea
+                ref={composerRef}
+                value={draft}
+                disabled={composerBlocked || transcribing}
+                rows={1}
+                placeholder={recording ? "正在录音…" : transcribing ? "正在识别语音…" : placeholder}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
+              />
+              <div className="sup-inputbar">
+                <div className="sup-mode-wrap">
+                  <button
+                    className="sup-modebtn"
+                    type="button"
+                    disabled={demo || busy !== null}
+                    title="执行方式"
+                    aria-haspopup="menu"
+                    aria-expanded={modeOpen}
+                    onClick={() => setModeOpen((v) => !v)}
+                  >
+                    <Icon name="shield" size={13} />
+                    <span>{state.settings.execution_mode === "ask_each" ? "每步问我" : "放手做"}</span>
+                    <Icon name="chevR" size={9} />
+                  </button>
+                  {modeOpen ? (
+                    <>
+                      <div className="sup-mode-backdrop" onClick={() => setModeOpen(false)} />
+                      <div className="sup-modepop" role="menu" aria-label="执行方式">
+                        <button
+                          className={"sup-modepop-item" + (state.settings.execution_mode === "approve_plan" ? " active" : "")}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={state.settings.execution_mode === "approve_plan"}
+                          onClick={() => void changeExecutionMode("approve_plan")}
+                        >
+                          <Icon name={state.settings.execution_mode === "approve_plan" ? "check" : "circle"} size={12} />
+                          <span>放手做（推荐）</span>
+                        </button>
+                        <button
+                          className={"sup-modepop-item" + (state.settings.execution_mode === "ask_each" ? " active" : "")}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={state.settings.execution_mode === "ask_each"}
+                          onClick={() => void changeExecutionMode("ask_each")}
+                        >
+                          <Icon name={state.settings.execution_mode === "ask_each" ? "check" : "circle"} size={12} />
+                          <span>每一步动手都问我</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+                <ComposerModelBar
+                  state={state}
+                  models={models}
+                  demo={demo}
+                  onSave={saveAgentSettings}
+                  onOpenSettings={openSettings}
+                  onOpenModelSettings={openModelSettings}
+                />
+                <button
+                  className={"sup-micbtn" + (recording ? " recording" : "")}
+                  type="button"
+                  aria-label={recording ? "停止录音" : "语音输入"}
+                  title={recording ? "停止录音" : "语音输入"}
+                  disabled={composerBlocked || transcribing}
+                  onClick={toggleRecording}
+                >
+                  {transcribing ? <span className="spin" /> : <Icon name={recording ? "stop" : "mic"} size={16} />}
+                </button>
+                <button
+                  className="sup-send"
+                  type="button"
+                  aria-label="发送"
+                  title="发送"
+                  disabled={composerBlocked || recording || transcribing || !draft.trim()}
+                  onClick={() => void send()}
+                >
+                  <Icon name="send" size={16} />
+                </button>
+              </div>
             </div>
           </footer>
         ) : null}
       </main>
 
-      {detailsOpen && worker ? <WorkerDetailsModal worker={worker} onClose={() => setDetailsOpen(false)} /> : null}
+      {hasWorkspace ? (
+        <>
+          {rolesOpen ? <div className="sup-right-backdrop" onClick={() => setRolesOpen(false)} /> : null}
+          <RolePanel state={state} open={rolesOpen} onSetRoleParallel={setRoleParallel} />
+        </>
+      ) : null}
+
+      {detailsWorker ? <WorkerDetailsModal worker={detailsWorker} onClose={() => setDetailsWorkerId(null)} /> : null}
       {settingsOpen && hasWorkspace ? (
         <SupervisorSettingsModal
           settings={state.settings}

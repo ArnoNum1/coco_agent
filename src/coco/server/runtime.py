@@ -424,6 +424,40 @@ class Runtime:
                 changed = True
         return changed
 
+    def _engine_for_workspace_id(self, workspace_id: str) -> SupervisorEngine:
+        if self.demo:
+            if workspace_id != "demo":
+                raise ValueError("找不到这个工作空间")
+            return self.supervisor
+        entry = self.registry.get(workspace_id)
+        if entry is None:
+            raise ValueError("找不到这个工作空间")
+        root = Path(str(entry.get("path") or "")).expanduser()
+        if not root.is_dir():
+            raise ValueError("工作空间目录不存在")
+        return self._supervisor_for(root)
+
+    async def rename_conversation(self, workspace_id: str, task_id: str, title: str) -> dict[str, Any]:
+        engine = self._engine_for_workspace_id(workspace_id)
+        await engine.rename_task(task_id, title)
+        snap = self.supervisor_snapshot()
+        self._broadcast_supervisor(snap)
+        return snap
+
+    async def archive_conversation(self, workspace_id: str, task_id: str) -> dict[str, Any]:
+        engine = self._engine_for_workspace_id(workspace_id)
+        await engine.archive_task(task_id)
+        snap = self.supervisor_snapshot()
+        self._broadcast_supervisor(snap)
+        return snap
+
+    async def delete_conversation(self, workspace_id: str, task_id: str) -> dict[str, Any]:
+        engine = self._engine_for_workspace_id(workspace_id)
+        await engine.delete_task(task_id)
+        snap = self.supervisor_snapshot()
+        self._broadcast_supervisor(snap)
+        return snap
+
     async def scan_workspaces(self) -> dict[str, Any]:
         if self.demo:
             raise ValueError("演示模式不支持扫描工作空间")

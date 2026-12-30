@@ -1,26 +1,4 @@
-export type SupTaskStatus = "aligning" | "awaiting_approval" | "executing" | "reviewing" | "done";
-
-export interface SupCard {
-  id: string;
-  understanding: string;
-  plan: string;
-  risks: string;
-  questions: string[];
-  status: "pending" | "approved" | "superseded";
-  created_at: string;
-  feedback: string;
-}
-
-export interface SupResult {
-  id: string;
-  conclusion: string;
-  done: string;
-  verification: string;
-  risks: string;
-  next_step: string;
-  status: "pending" | "accepted" | "superseded";
-  created_at: string;
-}
+export type SupTaskStatus = "idle" | "working" | "done";
 
 export interface SupStep {
   tool: string;
@@ -40,6 +18,7 @@ export interface SupReport {
 
 export interface SupWorker {
   id: string;
+  name?: string;
   task: string;
   status: "working" | "done" | "failed" | "stopped";
   started_at: string;
@@ -51,11 +30,15 @@ export interface SupWorker {
   branch: string;
   worktree: string;
   waiting_approval: string | null;
+  role_id?: string;
+  role_name?: string;
 }
 
 export interface SupApproval {
   id: string;
   worker_run_id?: string;
+  worker_name?: string;
+  worker_role?: string;
   tool: string;
   detail: string;
   status: string;
@@ -70,6 +53,22 @@ export interface SupMessage {
   ts: string;
 }
 
+export interface SupThinkingStep {
+  id?: string;
+  kind?: string;
+  text: string;
+}
+
+export interface SupRole {
+  id: string;
+  name: string;
+  summary: string;
+  instructions?: string;
+  max_parallel?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface SupTaskView {
   id: string;
   title: string;
@@ -77,11 +76,14 @@ export interface SupTaskView {
   created_at: string;
   updated_at: string;
   thinking: boolean;
+  thinking_steps?: SupThinkingStep[];
+  thinking_reasoning?: string;
+  thinking_elapsed_ms?: number;
   messages: SupMessage[];
-  card: SupCard | null;
+  workers?: SupWorker[];
   worker: SupWorker | null;
-  result: SupResult | null;
   pending_approval: SupApproval | null;
+  pending_approvals?: SupApproval[];
 }
 
 export interface SupTaskSummary {
@@ -90,7 +92,7 @@ export interface SupTaskSummary {
   status: SupTaskStatus;
   updated_at: string;
   working: boolean;
-  card_pending: boolean;
+  working_count?: number;
 }
 
 export interface SupSettings {
@@ -117,6 +119,8 @@ export interface SupState {
   model_configured: boolean;
   default_model: string | null;
   settings: SupSettings;
+  supervisor_prompt?: string;
+  roles?: SupRole[];
   active_task_id: string | null;
   thinking: boolean;
   tasks: SupTaskSummary[];

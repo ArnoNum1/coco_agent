@@ -14,6 +14,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from coco.core.winproc import hidden_process_kwargs
+
 
 @dataclass(frozen=True)
 class WorktreeInfo:
@@ -32,6 +34,7 @@ def _run_git(cwd: Path, argv: list[str], timeout: float = 30.0) -> subprocess.Co
         errors="replace",
         timeout=timeout,
         check=False,
+        **hidden_process_kwargs(),
     )
 
 

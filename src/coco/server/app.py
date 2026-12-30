@@ -21,6 +21,7 @@ from coco.core.config import ProviderConfig
 from coco.credentials import CredentialError
 from coco.folder_picker import pick_folder
 from coco.server.runtime import Runtime
+from coco.speech import transcribe_audio
 
 
 def _resolve_web_dist() -> Path:
@@ -162,6 +163,30 @@ def create_app(
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
+    @app.patch("/api/workspaces/{workspace_id}/conversations/{task_id}")
+    async def rename_conversation(workspace_id: str, task_id: str, request: Request) -> dict[str, Any]:
+        body = await request.json()
+        try:
+            return await rt(request).rename_conversation(
+                workspace_id, task_id, str(body.get("title") or body.get("name") or "")
+            )
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+
+    @app.post("/api/workspaces/{workspace_id}/conversations/{task_id}/archive")
+    async def archive_conversation(workspace_id: str, task_id: str, request: Request) -> dict[str, Any]:
+        try:
+            return await rt(request).archive_conversation(workspace_id, task_id)
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+
+    @app.delete("/api/workspaces/{workspace_id}/conversations/{task_id}")
+    async def delete_conversation(workspace_id: str, task_id: str, request: Request) -> dict[str, Any]:
+        try:
+            return await rt(request).delete_conversation(workspace_id, task_id)
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+
     @app.post("/api/supervisor/tasks")
     async def supervisor_create_task(request: Request) -> dict[str, Any]:
         _require_workspace(rt(request))
@@ -189,45 +214,23 @@ def create_app(
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
-    @app.post("/api/supervisor/approve")
-    async def supervisor_approve(request: Request) -> dict[str, Any]:
-        _require_workspace(rt(request))
-        body = await request.json()
-        task_id = str(body.get("task_id") or "") or None
-        try:
-            return _sup(rt(request), await rt(request).supervisor.approve_card(task_id=task_id))
-        except ValueError as exc:
-            raise _supervisor_error(exc) from exc
-
-    @app.post("/api/supervisor/feedback")
-    async def supervisor_feedback(request: Request) -> dict[str, Any]:
-        _require_workspace(rt(request))
-        body = await request.json()
-        text = str(body.get("text") or "")
-        task_id = str(body.get("task_id") or "") or None
-        kind = str(body.get("kind") or "auto")
-        try:
-            return _sup(rt(request), await rt(request).supervisor.submit_feedback(text, task_id=task_id, kind=kind))
-        except ValueError as exc:
-            raise _supervisor_error(exc) from exc
-
-    @app.post("/api/supervisor/accept")
-    async def supervisor_accept(request: Request) -> dict[str, Any]:
-        _require_workspace(rt(request))
-        body = await request.json()
-        task_id = str(body.get("task_id") or "") or None
-        try:
-            return _sup(rt(request), await rt(request).supervisor.accept_result(task_id=task_id))
-        except ValueError as exc:
-            raise _supervisor_error(exc) from exc
-
     @app.post("/api/supervisor/stop")
     async def supervisor_stop(request: Request) -> dict[str, Any]:
         _require_workspace(rt(request))
         body = await request.json()
         task_id = str(body.get("task_id") or "") or None
+        run_id = str(body.get("run_id") or body.get("worker_id") or "") or None
         try:
-            return _sup(rt(request), await rt(request).supervisor.stop_worker(task_id=task_id))
+            return _sup(rt(request), await rt(request).supervisor.stop_worker(task_id=task_id, run_id=run_id))
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+
+    @app.patch("/api/supervisor/roles/{role_id}")
+    async def supervisor_update_role(role_id: str, request: Request) -> dict[str, Any]:
+        _require_workspace(rt(request))
+        body = await request.json()
+        try:
+            return _sup(rt(request), await rt(request).supervisor.update_role_parallel(role_id, body.get("max_parallel")))
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
 
@@ -252,6 +255,33 @@ def create_app(
             return _sup(rt(request), await rt(request).supervisor.update_settings(body if isinstance(body, dict) else {}))
         except ValueError as exc:
             raise _supervisor_error(exc) from exc
+
+    # ---- speech settings --------------------------------------------
+    @app.get("/api/settings/speech")
+    def get_speech_settings(request: Request) -> dict[str, Any]:
+        return rt(request).models.speech_settings()
+
+    @app.put("/api/settings/speech")
+    async def set_speech_settings(request: Request) -> dict[str, Any]:
+        body = await request.json()
+        try:
+            return rt(request).models.set_speech_settings(str(body.get("provider") or ""), str(body.get("model") or ""))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/speech/transcribe")
+    async def speech_transcribe(request: Request) -> dict[str, str]:
+        audio = await request.body()
+        if not audio:
+            raise HTTPException(status_code=400, detail="没有收到音频")
+        if len(audio) > 25 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="音频太长了")
+        content_type = request.headers.get("content-type") or "audio/webm"
+        try:
+            text = await transcribe_audio(rt(request).models, audio, content_type)
+        except ValueError as exc:
+            raise _supervisor_error(exc) from exc
+        return {"text": text}
 
     # ---- model settings ---------------------------------------------
     def _revision(value: Any) -> int | None:

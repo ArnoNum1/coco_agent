@@ -1,13 +1,9 @@
 export function statusLabel(status: string): string {
   switch (status) {
-    case "aligning":
-      return "对齐中";
-    case "awaiting_approval":
-      return "等你确认";
-    case "executing":
-      return "执行中";
-    case "reviewing":
-      return "待验收";
+    case "idle":
+      return "对话中";
+    case "working":
+      return "干活中";
     case "done":
       return "已完成";
     default:

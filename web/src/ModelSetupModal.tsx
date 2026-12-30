@@ -946,6 +946,10 @@ export function ModelSetupModal({
   const [editing, setEditing] = useState<{ provider: ProviderConfig | null; key: number } | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [speechProvider, setSpeechProvider] = useState("");
+  const [speechModel, setSpeechModel] = useState("");
+  const [speechConfigured, setSpeechConfigured] = useState(false);
+  const [speechSaving, setSpeechSaving] = useState(false);
   const initedRef = useRef(false);
   const keySeq = useRef(0);
 
@@ -958,6 +962,22 @@ export function ModelSetupModal({
       }
     }
   }, [settings]);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .speechSettings()
+      .then((s) => {
+        if (!alive) return;
+        setSpeechProvider(s.provider);
+        setSpeechModel(s.model);
+        setSpeechConfigured(s.configured);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   if (!settings) {
     return (
@@ -1027,10 +1047,34 @@ export function ModelSetupModal({
       onSettingsChange(next);
       if (editing && editing.provider && editing.provider.id === provider.id) setEditing(null);
       onToast("已删除服务商「" + provider.name + "」");
+      api
+        .speechSettings()
+        .then((s) => {
+          setSpeechProvider(s.provider);
+          setSpeechModel(s.model);
+          setSpeechConfigured(s.configured);
+        })
+        .catch(() => {});
     } catch (e) {
       onToast("删除失败：" + errText(e));
     } finally {
       setBusy(null);
+    }
+  };
+
+  const saveSpeechSettings = async () => {
+    if (demo || speechSaving) return;
+    setSpeechSaving(true);
+    try {
+      const next = await api.setSpeechSettings(speechProvider.trim(), speechModel.trim());
+      setSpeechProvider(next.provider);
+      setSpeechModel(next.model);
+      setSpeechConfigured(next.configured);
+      onToast(next.configured ? "语音识别模型已保存" : "语音识别已关闭");
+    } catch (e) {
+      onToast("保存失败：" + errText(e));
+    } finally {
+      setSpeechSaving(false);
     }
   };
 
@@ -1128,6 +1172,42 @@ export function ModelSetupModal({
               ))}
             </section>
           ) : null}
+
+          <section className="sup-mcfg-top sup-speechcfg">
+            <div className="sup-mcfg-topmain">
+              <div className="sup-mcfg-label">语音识别模型</div>
+              <div className="sup-speechrow">
+                <select
+                  className="input"
+                  aria-label="语音识别服务商"
+                  value={speechProvider}
+                  disabled={demo || speechSaving}
+                  onChange={(e) => setSpeechProvider(e.target.value)}
+                >
+                  <option value="">不启用</option>
+                  {settings.providers.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                <input
+                  className="input"
+                  aria-label="语音识别模型"
+                  value={speechModel}
+                  disabled={demo || speechSaving}
+                  placeholder="例如 whisper-1"
+                  onChange={(e) => setSpeechModel(e.target.value)}
+                />
+              </div>
+            </div>
+            <button
+              className="btn ghost sm"
+              type="button"
+              disabled={demo || speechSaving}
+              onClick={() => void saveSpeechSettings()}
+            >
+              {speechSaving ? "保存中…" : speechConfigured ? "已启用 · 保存" : "保存"}
+            </button>
+          </section>
 
           {editing ? (
             <ProviderForm

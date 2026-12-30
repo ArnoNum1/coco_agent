@@ -177,7 +177,7 @@ export function ComposerModelBar({
   const workerEffort = agentEffortLabel(workerInfo, state.settings.worker_reasoning_effort || "");
 
   return (
-    <div className="sup-composer-bar">
+    <div className="sup-composer-models">
       <button
         className={"sup-agentpill" + (openRole === "supervisor" ? " open" : "")}
         type="button"
@@ -205,11 +205,6 @@ export function ComposerModelBar({
         <span className={"sup-agentpill-chev" + (openRole === "worker" ? " open" : "")}>
           <Icon name="chevR" size={10} />
         </span>
-      </button>
-      <span className="sup-composer-bar-space" />
-      <button className="sup-bar-link" type="button" onClick={onOpenModelSettings} title="模型配置">
-        <Icon name="key" size={12} />
-        <span>模型配置</span>
       </button>
       {openRole ? (
         <>

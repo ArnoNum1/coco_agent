@@ -83,6 +83,32 @@ export const api = {
       headers: jsonHeaders,
       body: JSON.stringify(body),
     }),
+  speechSettings: () => request<{ provider: string; model: string; configured: boolean }>("/api/settings/speech"),
+  setSpeechSettings: (provider: string, model: string) =>
+    request<{ provider: string; model: string; configured: boolean }>("/api/settings/speech", {
+      method: "PUT",
+      headers: jsonHeaders,
+      body: JSON.stringify({ provider, model }),
+    }),
+  transcribeAudio: async (audio: Blob) => {
+    const res = await fetch("/api/speech/transcribe", {
+      method: "POST",
+      headers: { "Content-Type": audio.type || "audio/webm" },
+      body: audio,
+    });
+    if (!res.ok) {
+      let message = "语音识别失败（" + res.status + "）";
+      try {
+        const data = (await res.json()) as { detail?: unknown };
+        if (typeof data.detail === "string") message = data.detail;
+      } catch {
+        /* keep default message */
+      }
+      throw new Error(message);
+    }
+    const data = (await res.json()) as { text?: string };
+    return data.text || "";
+  },
   saveRole: (roleId: string, body: Record<string, unknown>) =>
     request<RoleCard>("/api/roles/" + encodeURIComponent(roleId), {
       method: "PUT",

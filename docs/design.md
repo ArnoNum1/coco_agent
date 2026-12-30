@@ -106,42 +106,48 @@
 - 岗位卡汇报关系固定向 coco 汇报，尚无多级汇报层级配置。
 - 桌面 exe 仅支持 Windows x64，未做代码签名（SmartScreen/杀毒软件可能提示）；macOS/Linux 桌面包未做。
 
-## 10. 主管聚焦版（v0.5.0，已发布 GitHub Release）
+## 10. 主管纯聊天版（v0.5.0 → v0.6.0）
 
-> 起因：用户只想要“像老板一样管 agent”——一个只用大白话和自己对齐、批准后再派活的主管；不做泛用框架。v0.4.x 的群聊/岗位卡/任务板引擎与接口保留在后端兼容旧测试，但默认 Web UI 切换为主管聚焦流程。
+> 起因：用户只想要“像老板一样管 agent”——一个用大白话汇报、只把需要拍板的事给老板、老板同意后才派活的主管；不做泛用框架。v0.4.x 的群聊/岗位卡/任务板引擎与接口保留在后端兼容旧测试，但默认 Web UI 只暴露主管流程。后续按用户要求改成**纯聊天 + 纯提示词约束**，不再用卡片和工具强制汇报。
 
-### 10.1 角色与硬闸门
+### 10.1 角色与对话约束
 
-- 固定三角色：老板（群主）、主管（Supervisor）、执行工人（Worker）；新增 `src/coco/core/supervisor.py` 的 `SupervisorEngine`，任务状态机 `aligning → awaiting_approval → executing → reviewing → done`。
-- 硬闸门做在代码里：对齐/待确认阶段工具列表不提供 `dispatch_worker`，`_exec_supervisor_tool_locked` 仍拒绝直接调用；只有老板调用 `approve_card`（`POST /api/supervisor/approve`）才进入 `executing` 并派工；`submit_result_card` 需要已有完成/失败的工人且没有运行中的工人。
-- 单任务同一时间一个工人；默认「方案批准后放手做」，可选「每一步动手都问我」（`ask_each`）：工人每次 `write/edit/run_tests` 前挂起审批，UI 弹出一次性允许/拒绝卡，`POST /api/supervisor/approval` 结算。
-- 修订/返工：`submit_feedback` 的 `revise` 作废旧对齐卡回到 `aligning`，`rework` 作废旧结果回到 `executing`；老板可直接停止工人（`POST /api/supervisor/stop`）。
+- 固定三角色：老板（群主）、主管（CoCo/Supervisor）、执行工人（Worker）；核心实现在 `src/coco/core/supervisor.py` 的 `SupervisorEngine`。会话状态简化为 `idle`（对话中）/ `working`（worker 干活中）/ `done`（历史已完成）。
+- **纯聊天**：CoCo 直接用普通 assistant 消息回答、讨论和汇报；不再调用 `submit_alignment_card` / `submit_result_card`，引擎不再有对齐卡/结果卡数据结构、`approve_card` 硬闸门、`_pending_action_needed` 强制提醒、`revise/rework` 卡片分支或结果卡回退。旧 API `/api/supervisor/approve|feedback|accept` 已移除。
+- **纯提示词约束与并行 worker**：`dispatch_worker` 始终出现在工具列表里；引擎只按角色卡并行度上限限制并发、校验工单/角色/实例重名，不再检查“方案是否批准”。“老板同意后才让 worker 开工”由 `SUPERVISOR_SYSTEM_PROMPT` 的核心概念约束；提示词还说明可同时安排多个 worker、同一角色可开多个 `@名字` 实例。
+- **角色卡 = 岗位，worker = 岗位实例**：每个角色有 `max_parallel`（默认 2，范围 1-8；`create_role` 与 `PATCH /api/supervisor/roles/{role_id}` / 成员详情可改）。`dispatch_worker(task, role?, name?)` 不再因已有活跃 worker 拒绝；`name` 可选，不传按 `<角色名>-N` 自动编号，任务内唯一；同角色/不同角色的多个实例可并行 working，各自拥有独立 run、worktree、审批与停止控制；`stop_worker(run_id=...)` 停单个实例，不传 `run_id` 停全部活跃实例。
+- **工具与回报**：CoCo 保留 `read / grep / git_diff / git_log / create_role / dispatch_worker`；worker 保留固定工具集与结构化 `report_work` 回报，系统提示词含 `## 你的身份`（`@名字` + 角色设定）。worker 完成/失败后的内部回报带 `worker：@name（角色）` 写入历史；`_pending_report_notes` + 每任务 0.15s 合并窗口与单 scheduler 把多个完成回报合并进一个 CoCo 回合，`_build_supervisor_messages` 注入全部 worker 实例状态与角色并行度，由 CoCo 自然汇报；不再要求 CoCo 调汇报工具生成结果卡。
+- **执行方式**：默认「放手做」，可选「每一步动手都问我」（`ask_each`）：worker 每次 `write/edit/run_tests` 前挂起审批，多个 worker 可同时挂起审批卡（带 `@名字` 与角色），`POST /api/supervisor/approval` 结算；老板可在每张进度卡按实例停止（仅追加系统行「worker @名字 已停止。」，不注入固定主管话术）。
 
 ### 10.2 大白话与数据
 
-- 对齐卡固定字段：我的理解 / 打算怎么做 / 风险与影响 / 需要你拍板；结果卡固定字段：结论 / 做了什么 / 验证结果 / 剩余风险 / 下一步建议。
-- 大白话四层保证：主管系统提示词 + 可配置老板偏好（默认要求结论先行、解释术语、不贴代码日志、一次只问一个拍板问题）+ 固定卡片渲染 + 工人结构化 `report_work` 经主管 `submit_result_card` 翻译；工人步骤、改动文件、分支/自述收在「查看干活详情」弹窗。
-- 状态落盘 `.coco/supervisor/state.json`（settings / tasks / messages / model history / cards / worker_runs / results / approvals）；重启恢复时 `working` 工人标记 `stopped`、`executing` 任务回到 `reviewing` 并提示老板。
-- 演示模式 seed 两个只读任务（待确认对齐卡 + 待验收结果卡）；演示模式下除切换任务外不允许修改。
+- **旧卡片迁移**：加载状态时 `_normalize_task` 把历史 `cards` / `results` 转成 supervisor 历史消息（`**对齐方案**` / `**结果汇报**` + 原卡片文字，按时间与消息合并），清空 `cards / active_card_id / results / active_result_id`；旧状态映射到 `idle/working/done`；旧 history 中 `【对齐卡】/【结果卡】` 前缀改写为历史说明。检测到旧卡片时迁移结果立即落盘（`_migrated_cards` 标记）。
+- **自然交流与角色**：默认老板偏好清空（旧模板偏好自动迁移为空），仅自定义时注入。`create_role` 保存 id/name/summary/instructions/max_parallel；角色列表注入 CoCo 上下文（含并行度上限）；`dispatch_worker` 支持 `role` 与 `name`，按 id/名称匹配角色并把角色设定注入 worker 系统提示词；worker 详情显示 `@名字` 与角色名。旧 worker_runs 缺少 name 时迁移时自动补 `<角色名>-N`。
+- **成员面板与快照**：`snapshot()` 与 `_task_view` 不再输出 `card` / `result`，增加 `supervisor_prompt`（`SUPERVISOR_SYSTEM_PROMPT`）、`roles[].max_parallel`；任务视图返回 `workers`（全部实例：id/name/task/status/role_id/role_name/steps/report/...）、`worker`（最后一个，兼容）、`pending_approvals`（全部待审批，含 worker 名/角色）与 `pending_approval`（首个）；任务摘要含 `id/title/status/updated_at/working/working_count`。
+- **状态落盘与对话操作**：`.coco/supervisor/state.json` 保存 settings / tasks / messages / history / worker_runs / approvals；任务含 `archived` / `archived_at`。归档保留全部 messages / history / worker_runs 但隐藏于 `task_summaries()` 与 snapshot；归档或删除前取消该对话运行中的 worker 与待审批；归档/删除活动对话后切到最近一个未归档对话；归档对话不能激活或继续发消息。重启恢复时 `working` 工人标记 `stopped`、任务回到 `idle`，不注入固定主管话术。
+- 演示模式 seed 两个只读对话（旧卡片数据经 `_normalize_state` 迁移成历史消息后展示）。
 
 ### 10.3 接口与前端
 
-- REST：`GET /api/supervisor/snapshot`、`POST /api/supervisor/tasks`、`POST /api/supervisor/tasks/{id}/activate`、`POST /api/supervisor/message|approve|feedback|accept|stop|approval`、`PUT /api/supervisor/settings`；工作空间：`POST /api/workspaces`、`POST /api/workspaces/pick-folder`、`POST /api/workspaces/scan`、`POST /api/workspaces/{id}/open`（可带 `task_id` 打开指定对话）、`PATCH /api/workspaces/{id}`、`DELETE /api/workspaces/{id}`；WebSocket `/ws/supervisor` 推送 snapshot。
-- 前端 `web/src/SupervisorApp.tsx` 替换默认根入口：极简侧栏（历史任务/设置）+ 主管对话 + 对齐卡/工人进度/结果卡 + 详情弹窗 + 主管设置（老板偏好/执行方式/主管与工人模型）+ 新的三步式 `ModelSetupModal` 模型配置（服务商预设含 MiniMax M Plan / 自定义、接口地址与 API Key、测试连接并获取模型/全部添加/搜索勾选/手动添加、逐模型「调整」面板：显示名/上下文窗口/多模态视觉勾选/思考强度档位（`档位=接口值`）、默认模型与删除确认、一键「返回设置」且不丢失主管设置草稿）；主管设置新增「思考强度」滑块（`supervisor_reasoning_effort` / `worker_reasoning_effort`，`SupervisorEngine` 校验模型声明档位后透传给 `chat(reasoning_effort=...)`，不支持的档位自动忽略；滑块带弹簧过渡、拖拽放大光晕与气泡动画，支持点击档位/键盘方向键，遵循 `prefers-reduced-motion`），并在模型选择器和能力标签中显示「支持视觉（图片）」与思考强度档位数；旧 `SettingsModal` 不再由新界面加载。
-- 工作空间与对话树：`WorkspaceRegistry`（`$COCO_HOME/workspaces.yaml`）保存已知工作空间，`Runtime` 缓存各工作空间的 `SupervisorEngine`，快照由 `Runtime.decorate_supervisor` 附带 `workspaces`（每项含 `conversations` 摘要）/ `active_workspace_id` / `workspace.id|path`；演示模式也生成一个合成工作空间分组。`POST /api/workspaces` 按选择器返回的文件夹初始化（已存在则复用）并直接打开；`POST /api/workspaces/pick-folder` 调用本机原生文件夹选择器（`src/coco/folder_picker.py`，exe 打包包含 tkinter）；`POST /api/workspaces/scan` 扫描已知工作空间同级目录中含 `.coco/workspace.yaml` 的文件夹并自动登记（复制出的 `coco_test02` 默认用文件夹名作为显示名，同时清理已不存在的非活动条目；系统临时目录跳过扫描）；`POST /api/workspaces/{id}/open` 打开工作空间或指定对话（点击跨工作空间对话即调用它）；`PATCH /api/workspaces/{id}` 改名并同步 `workspace.yaml` 与列表；`DELETE /api/workspaces/{id}` 先停止该工作空间的 supervisor/worker 任务及旧房间引擎，再仅从列表移除（不删除项目文件与 `.coco` 数据）；删除活动工作空间后自动打开剩余工作空间，没有剩余时进入未选择工作空间状态。已移除“切换工作空间”菜单与 `/api/workspaces/{id}/activate` 接口。前端 `WorkspaceTree` 以可折叠的“工作空间 → 对话”分组呈现，组头内联改名/删除，侧栏底部“添加工作空间”走文件夹选择器并提供刷新按钮，窗口重新聚焦时静默扫描；顶部“＋ 新对话”在当前选中工作空间下新建对话（界面文案由“任务”改为“对话”）。测试/桌面冒烟使用隔离的 `COCO_HOME`，避免再向真实注册表写入临时工作空间。
-- 旧群聊 React 组件保留未删，仅不再由根入口加载；旧群聊 REST/WebSocket 与 `RoomEngine` 保持兼容。
+- REST：`GET /api/supervisor/snapshot`、`POST /api/supervisor/tasks`、`POST /api/supervisor/tasks/{id}/activate`、`POST /api/supervisor/message|stop|approval`（`stop` body 支持 `run_id`/`worker_id` 按实例停止，否则停全部活跃 worker）、`PATCH /api/supervisor/roles/{role_id}`（body `{max_parallel}`，1-8）、`PUT /api/supervisor/settings`；工作空间：`POST /api/workspaces`、`POST /api/workspaces/pick-folder`、`POST /api/workspaces/scan`、`POST /api/workspaces/{id}/open`（可带 `task_id`）、`PATCH /api/workspaces/{id}`、`DELETE /api/workspaces/{id}`；对话：`PATCH /api/workspaces/{workspace_id}/conversations/{task_id}`（body `{title}`）、`POST .../archive`、`DELETE ...`（`Runtime._engine_for_workspace_id` 定位工作空间引擎，支持不切换当前工作空间操作其他工作空间的对话；演示模式返回 400）；语音：`GET/PUT /api/settings/speech`、`POST /api/speech/transcribe`；WebSocket `/ws/supervisor` 推送含 `supervisor_prompt` / `roles` / 思维链字段的 snapshot。
+- 前端 `SupervisorApp.tsx`：极简侧栏（工作空间→对话树、重命名/归档/删除、设置）+ 纯聊天主区 + 成员面板 + 设置/详情/模型配置弹窗。已移除 `AlignmentCard`、`ResultCard`、`StatusPill` 与对应 API 方法和类型；消息区只显示普通消息气泡、思考过程、多个 worker 进度卡（每个 working/failed 实例一张，显示 `@名字`、角色、步数、查看详情、停下）、多个待审批卡，以及完成后每个实例的「查看 @名字 干活详情」链接；顶部/侧栏显示「N 个 worker 干活中 / N 个干活中」，允许任意数量 worker 运行时继续跟 CoCo 对话。输入区 Codex 风格：执行方式快捷菜单（放手做/每步问我）、CoCo/worker 模型胶囊、麦克风语音键（开始/停止录音）、圆形发送键（空草稿或录音中禁用）；`MediaRecorder` 录音后调用 `/api/speech/transcribe` 回填草稿；`ModelSetupModal` 含「语音识别模型」区（复用服务商 Base URL/Key，存 `models.yaml` 的 `speech` 字段）。
+- **内联 SVG 动画**：`web/src/markdown.tsx` 从消息中切出 `<svg>…</svg>`，用 DOMParser 白名单清洗后渲染：允许常见图形/渐变/文本及 SMIL `animate / animateTransform / animateMotion / set`，移除 `script`、`foreignObject`、事件属性、`style`、`href`、`data:`/`javascript:` 与非 `#id` 的 `url()`；非法 SVG 退回纯文本。`.mdsvg` 样式限制最大宽度自适应。
+- **成员面板**：右侧 `RolePanel` 标题为「成员」，像群成员列表一样只显示头像、名字和简介（始终 CoCo，加自定义角色；无自定义角色时只有 CoCo）；有活跃实例的角色行显示「使用中 · N」（同一角色可能同时有多个 worker）。点成员打开 `MemberDetailModal` 查看设定提示词（CoCo 为 `supervisor_prompt` 与老板偏好，自定义角色为 `instructions`）并编辑自定义角色的并行度上限；窄屏由顶部「成员」按钮打开抽屉。
+- **思维链**：`LLM.chat(..., on_delta=...)` 在 `openai-completions` 协议走 SSE 流式解析（`reasoning_content` / `reasoning`、`content`、`tool_calls` 增量，非 SSE JSON 回退）；`SupervisorEngine` 维护仅内存的 transient trace（初始步骤、流式 reasoning、工具步骤如查看文件/搜索/保存角色/安排 worker 干活/正在组织回复、耗时），`_task_view` 输出 `thinking_steps / thinking_reasoning / thinking_elapsed_ms` 并经 WebSocket 推送；`ThinkingTrace` 思考中显示计时/推理尾部/最近步骤，结束后折叠为可展开「思考过程」。
+- **Windows 黑窗口修复**：新增 `src/coco/core/winproc.py` 的 `hidden_process_kwargs()`，Windows 下返回 `creationflags=CREATE_NO_WINDOW`；接入 `domaintools._git` / `domaintools._run_tests`、`worktree._run_git`、`supervisor._git_status_files`、`desktop.py` 的 Edge 回退 `Popen`。frozen 桌面 exe 下 `run_tests` 不再把 GUI exe 当 Python：按 `COCO_PYTHON` → `python` / `python3` → `py -3` 解析真实解释器，找不到时返回明确提示。
+- 工作空间与对话树：`WorkspaceRegistry`（`$COCO_HOME/workspaces.yaml`）保存已知工作空间，`Runtime` 缓存各工作空间的 `SupervisorEngine` 并附带 `workspaces[].conversations` 摘要；`WorkspaceTree` 组头内联改名/删除，对话行悬停显示重命名/归档/删除，删除有内联确认；测试/桌面冒烟使用隔离 `COCO_HOME`。旧群聊 React 组件不再由根入口加载，旧 REST/WebSocket 与 `RoomEngine` 保持兼容。
 
 ### 10.4 测试与验证
 
-- 新增 `tests/test_supervisor.py` 11 项：完整对齐→批准→工人→结果→验收、修订/返工循环、硬闸门拒绝、逐步审批拒绝/允许、重启恢复、API/设置校验、老板偏好注入、思考强度透传与不支持档位忽略、工作空间文件夹选择/改名/删除、工作空间树/复制目录扫描/打开对话、删除当前工作空间前停止 agent；测试总数 148。
-- 无头 Edge + 本地脚本假模型全链路：欢迎页 → 两轮对话 → 对齐卡 → 按这个做 → 工人写文件并汇报 → 结果卡 → 详情弹窗 → 验收通过；390px 手机宽度无横向溢出；截图见 `docs/assets/supervisor-*.png`。
-- 未做/限制：单工人串行；无并行多工人/多主管；工人固定工具集无 shell；新流程尚无独立 trace 子命令（旧 `coco trace` 只读群账本）；Windows x64 桌面 exe 已随 v0.5.0 GitHub Release 发布。
+- `tests/test_supervisor.py` 16 项：纯聊天自然回复与无硬闸门直接派工及自然 worker 回报、同角色双 worker 真并发与合并汇报、角色并行度上限/自动命名/重名校验/按实例停止、并行度 API 校验、ask_each 拒绝/允许、重启恢复、旧卡片迁移为历史消息并落盘、API/设置校验与已移除卡片端点、老板偏好与核心提示词、思考链步骤与工具步骤、角色创建/更新与按角色派工、思考强度透传、对话改名/归档/删除与成员提示词暴露、工作空间文件夹选择/改名/删除、工作空间树/复制目录扫描/打开对话、删除当前工作空间前停止 agent；`tests/test_winproc.py` 4 项：Windows 隐藏子进程参数、git/worktree/状态检查调用点、frozen `run_tests` 解释器解析、隐藏窗口执行；`tests/test_llm.py` 流式 reasoning/工具调用增量测试；`tests/test_speech.py` 2 项（语音配置与转写代理）；测试总数 160。
+- 无头 Edge + 本地假 SSE 模型/假语音服务 52 项检查：纯聊天无卡片、内联 SVG 动画渲染与 `script` 净化、无硬闸门派工与 worker 自然汇报、成员列表与详情弹窗（CoCo 提示词、开发者设定提示词、并行度上限编辑）、同角色两个 worker 并行（@名字/2 个干活中/使用中·2/两个详情入口/合并汇报）、对话改名/归档/删除与归档留存、执行方式快捷菜单、实时/折叠思维链、语音录音与转写回填、语音识别模型设置保存、390px 无横向溢出与成员抽屉；新截图见 `docs/assets/supervisor-chat.png`、`supervisor-worker-report.png`、`supervisor-member-detail.png`、`supervisor-parallel-workers.png`。
+- 未做/限制：无并行多主管；并行 worker 各自独立 worktree/分支，不会自动合并同一文件的并发改动（需在汇报里说明或人工合并）；工人固定工具集无 shell；等老板同意再开工由提示词约束，模型偶尔可能误判；新流程尚无独立 trace 子命令（旧 `coco trace` 只读群账本）；Windows x64 桌面 exe 已随 v0.6.0 GitHub Release 发布。
 
-## 11. 界面艺术风格（v0.5.0）
+## 11. 界面艺术风格（v0.5.0 起，v0.6.0 延续）
 
 参考三张设定图（`docs/assets/coco-kv-hero.jpg`、`docs/assets/coco-kv-gate.jpg`、`docs/assets/coco-kv-result.jpg`）重构整套界面视觉：
 
 - **纸感底色与卡片**：颗粒纸底（`--grain` 叠层）、象牙白大圆角卡片（`--surface`）与柔和投影，替代重边框和渐变背景；正文用咖啡深墨色，强调少而清楚。
 - **三色体系**：陶土红 `#b4492f` 作为主行动色、浅腮红 `#f5e7e0` 作选中/提示底，鼠尾草绿 `#5c8267` 表示完成、通过和 worker 角色，咖啡深墨 `#2a1912` 用作正文和老板气泡。
 - **几何语言**：细锈线与方形端点、实心陶土圆与空心叠圆、象牙卡片里的占位色条，以及由陶土红大 C 与深墨小 C 交叠组成的双 C CoCo 品牌 Logo 与 favicon；欢迎页插画直接复现设定图 hero 的构图。标题前的小方点、卡片眉题色条、圆形发送按钮与状态徽标都沿用这套元素。
-- **样式落地**：`web/src/styles.css` 追加主题变量与共享组件（按钮、输入框、弹窗、Markdown、toast、滚动条）覆盖层；`web/src/supervisor.css` 全量重写，覆盖侧栏、消息、对齐/结果/审批/worker 卡片、工作空间菜单、输入框模型栏与弹层、思考强度滑块动效、模型配置三步向导、设置与详情弹窗；移动端模型栏保持单行且弹窗边距收紧。README 四张界面截图已同步更新。
+- **样式落地**：`web/src/styles.css` 追加主题变量与共享组件（按钮、输入框、弹窗、Markdown、toast、滚动条）覆盖层；`web/src/supervisor.css` 全量重写，覆盖侧栏（工作空间/对话操作）、消息与内联 SVG 动画、审批/worker 卡片、成员面板与详情弹窗、工作空间菜单、输入框模型栏与弹层、思考强度滑块动效、模型配置三步向导、设置与详情弹窗；移动端输入栏的执行方式与麦克风/发送一行、模型胶囊另起一行，成员面板改为抽屉，弹窗边距收紧。README 截图已更新为纯聊天版本（supervisor-chat.png、supervisor-worker-report.png、supervisor-member-detail.png、supervisor-details.png）。

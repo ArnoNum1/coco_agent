@@ -1,9 +1,8 @@
 """Focused boss-supervisor-worker flow.
 
-One task = aligning -> awaiting boss approval -> worker executing -> boss review -> done.
-The supervisor only talks to the boss in plain language and dispatches work; the
-engine hard-gates dispatch_worker so no worker can start before the boss clicks
-"按这个做" (approve). Worker details stay behind the supervisor's plain summary.
+The supervisor chats with the boss like a normal agent, reports in plain
+executive language, and only dispatches work when the boss agrees — as a prompt
+convention, not a hard engine gate. Worker details stay behind CoCo's summary.
 """
 
 from __future__ import annotations
@@ -12,6 +11,7 @@ import asyncio
 import json
 import re
 import subprocess
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,14 +22,10 @@ from coco import DISPLAY_NAME
 from coco.appconfig import ModelRegistry
 from coco.core.domaintools import DOMAIN_TOOLS, domain_tool_specs
 from coco.core.llm import LLMError, chat
+from coco.core.winproc import hidden_process_kwargs
 from coco.core.worktree import WorktreeInfo, create_worktree, remove_worktree, worktree_has_changes
 
-DEFAULT_BOSS_PREFERENCES = (
-    "- 汇报一律用大白话：先说结论，再讲原因；少用术语，必须用时顺带一句解释。\n"
-    "- 不要贴大段代码、日志或工具名；需要细节时给文件路径或简短摘要。\n"
-    "- 一次只问我一个需要我拍板的问题。\n"
-    "- 方案没经我点「按这个做」之前，不要派 worker 干活。"
-)
+DEFAULT_BOSS_PREFERENCES = ""
 
 LEGACY_BOSS_PREFERENCES = (
     "- 汇报一律用大白话：先说结论，再讲原因；少用术语，必须用时顺带一句解释。\n"
@@ -38,25 +34,29 @@ LEGACY_BOSS_PREFERENCES = (
     "- 方案没经我点「按这个做」之前，不要派工人干活。"
 )
 
-SUPERVISOR_SYSTEM_PROMPT = """你是 CoCo，负责帮老板“对齐思路”和“派活验收”，不亲自写代码。
-你的工作对象只有老板（用户）和幕后的 worker；老板看不到 worker 的细节，只看你转述的大白话。
+_OLD_DEFAULT_BOSS_PREFERENCES = (
+    "- 汇报一律用大白话：先说结论，再讲原因；少用术语，必须用时顺带一句解释。\n"
+    "- 不要贴大段代码、日志或工具名；需要细节时给文件路径或简短摘要。\n"
+    "- 一次只问我一个需要我拍板的问题。\n"
+    "- 方案没经我点「按这个做」之前，不要派 worker 干活。",
+    LEGACY_BOSS_PREFERENCES,
+)
 
-铁律：
-1. 对齐阶段绝不派活、绝不改文件：只能只读了解项目、向老板问清关键问题，或调用 submit_alignment_card 提交对齐卡。
-2. 只有老板点「按这个做」后，你才能调用 dispatch_worker 派工给 worker。
-3. 与老板对话一律说大白话：先说结论，少用术语，必须用时顺带解释；不要贴代码、日志或工具名。
-4. 一次只问老板一个需要拍板的问题；能自己判断的小事不要烦老板。
-5. worker 完成后先检查回报，再用 submit_result_card 用人话汇报：结论 / 做了什么 / 验证结果 / 剩余风险 / 下一步建议。
-6. 方案要变、超出批准范围或要冒险时，先重新提交对齐卡请老板确认。"""
+SUPERVISOR_SYSTEM_PROMPT = """你是 CoCo，老板的直属助手，替老板把事情想清楚、安排 worker 去做并验收结果；你不亲自改代码。
+你向老板汇报时，像公司高管一样用大白话讲清楚，只给老板他需要拍板的事情。老板同意开工之后，才让 worker 开工。worker 是幕后的执行者，它的中间过程不用原样转给老板。
+平时像正常 agent 一样直接回答老板，不需要为了汇报而调用工具；需要了解项目时可以只读查看，需要创建角色时保存角色，需要开工时把工作派给 worker。可以用简洁的内联 SVG 动画来辅助表达。
+你可以同时安排多个 worker 并行干活：不同角色可以同时开工，同一个角色也可以开多个实例，并用 @名字 区分（如 @python开发1、@python开发2）；每个角色卡有并行度上限。派工时给 worker 起个清楚的名字，worker 的回报会带名字回来，你可以把多个回报合并后再向老板汇报。"""
 
 WORKER_SYSTEM_PROMPT = """你是 worker，只对 CoCo 负责，不直接和老板对话。
-严格按工单和已批准方案干活；只在当前工作目录内操作。
+按工单和角色要求干活；只在当前工作目录内操作。
 拿不准、发现方案行不通或需要额外权限时，在 report_work 里说明，不要自己扩大范围。
 完成后必须调用 report_work 汇报：summary（做了什么）、verification（跑了什么验证、结果如何）、risks（风险或没做完的部分）。
 工作要务实：先读相关代码，再小步修改，能用测试验证就验证。"""
 
 READ_TOOLS = ("read", "grep", "git_diff", "git_log")
 WORKER_TOOLS = ("read", "grep", "git_diff", "git_log", "write", "edit", "run_tests")
+DEFAULT_ROLE_MAX_PARALLEL = 2
+MAX_ROLE_MAX_PARALLEL = 8
 MAX_SUPERVISOR_STEPS = 10
 MAX_WORKER_STEPS = 40
 MAX_HISTORY = 100
@@ -81,40 +81,28 @@ def _fn(name: str, description: str, properties: dict[str, Any], required: list[
     }
 
 
-ALIGNMENT_TOOL_SPEC = _fn(
-    "submit_alignment_card",
-    "提交对齐卡给老板确认。用大白话写清楚：我的理解、打算怎么做、风险、需要老板拍板的事。提交后停下来等老板点「按这个做」或「再改改」。",
+CREATE_ROLE_TOOL_SPEC = _fn(
+    "create_role",
+    "创建或更新一个工作角色（例如开发者、评审、设计师），保存在当前工作空间。可设置该角色的并行度上限；之后 dispatch_worker 可以指定这个角色并开多个实例并行干活。",
     {
-        "understanding": {"type": "string", "description": "用大白话复述你理解的目标和边界"},
-        "plan": {"type": "string", "description": "打算怎么做，3-5 步，Markdown，从标题开始"},
-        "risks": {"type": "string", "description": "风险、影响范围和没把握的地方"},
-        "questions": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "需要老板拍板的问题（一次 1-2 个）；没有就传空数组",
-        },
+        "id": {"type": "string", "description": "可选：角色 id（小写字母/数字/短横线，如 developer、python-developer）；更新已有角色时传已有 id"},
+        "name": {"type": "string", "description": "角色名称，例如 Python 开发者"},
+        "summary": {"type": "string", "description": "一句话说明这个角色负责什么"},
+        "instructions": {"type": "string", "description": "角色设定与工作方式：擅长什么、怎么干活、边界和注意事项"},
+        "max_parallel": {"type": "integer", "description": "可选：该角色可同时运行的 worker 数量上限（1-8，默认 2）"},
     },
-    ["understanding", "plan", "risks"],
+    ["name"],
 )
 
 DISPATCH_TOOL_SPEC = _fn(
     "dispatch_worker",
-    "把一项明确的工作派给 worker。只有方案已获老板批准且当前没有 worker 干活时可用；工单要写清范围、验收标准。",
-    {"task": {"type": "string", "description": "给 worker 的明确工单：做什么、范围、验收标准"}},
-    ["task"],
-)
-
-RESULT_TOOL_SPEC = _fn(
-    "submit_result_card",
-    "worker 完成后，用大白话向老板汇报：结论 / 做了什么 / 验证结果 / 剩余风险 / 下一步建议。提交后等待老板验收或要求返工。",
+    "把一项工作派给一个 worker 实例并行执行（可同时派多个 worker；同角色可多实例，受角色并行度上限约束）。工单写清范围与验收标准，可指定角色与 worker 实例名字。",
     {
-        "conclusion": {"type": "string", "description": "一句话结论：结果怎么样"},
-        "done": {"type": "string", "description": "做了什么（大白话）"},
-        "verification": {"type": "string", "description": "验证结果（比如测试有没有过）"},
-        "risks": {"type": "string", "description": "剩余风险或还没做的事"},
-        "next_step": {"type": "string", "description": "下一步建议（可选）"},
+        "task": {"type": "string", "description": "给 worker 的明确工单：做什么、范围、验收标准"},
+        "role": {"type": "string", "description": "可选：使用已创建角色的 id 或名称（如 developer / Python 开发者）；不填使用默认 worker"},
+        "name": {"type": "string", "description": "可选：worker 实例名字（如 python开发1），展示为 @python开发1；不填按角色自动编号"},
     },
-    ["conclusion", "done", "verification", "risks"],
+    ["task"],
 )
 
 REPORT_WORK_TOOL_SPEC = _fn(
@@ -213,17 +201,15 @@ def _new_task(title: str = "新对话") -> dict[str, Any]:
     return {
         "id": _uid("task"),
         "title": title,
-        "status": "aligning",
+        "status": "idle",
         "created_at": now,
         "updated_at": now,
         "thinking": False,
+        "archived": False,
+        "archived_at": None,
         "messages": [],
         "history": [],
-        "cards": [],
-        "active_card_id": None,
         "worker_runs": [],
-        "results": [],
-        "active_result_id": None,
         "approvals": [],
     }
 
@@ -231,6 +217,7 @@ def _new_task(title: str = "新对话") -> dict[str, Any]:
 def _new_run(task_brief: str) -> dict[str, Any]:
     return {
         "id": _uid("run"),
+        "name": "",
         "task": task_brief,
         "status": "working",
         "started_at": _now(),
@@ -242,25 +229,161 @@ def _new_run(task_brief: str) -> dict[str, Any]:
         "branch": "",
         "worktree": "",
         "waiting_approval": None,
+        "role_id": "",
+        "role_name": "",
+        "role_summary": "",
+        "role_instructions": "",
     }
 
 
+def _slug_role_id(value: str) -> str:
+    raw = "".join(ch.lower() if (ch.isascii() and (ch.isalnum() or ch in "_-")) else "-" for ch in value.strip())
+    slug = "-".join(part for part in raw.split("-") if part)[:40]
+    return slug or ("role_" + uuid4().hex[:6])
+
+
+def _normalize_max_parallel(value: Any) -> int:
+    try:
+        limit = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_ROLE_MAX_PARALLEL
+    if limit < 1:
+        return 1
+    if limit > MAX_ROLE_MAX_PARALLEL:
+        return MAX_ROLE_MAX_PARALLEL
+    return limit
+
+
+def _normalize_role(raw: dict[str, Any]) -> dict[str, Any] | None:
+    name = str(raw.get("name") or "").strip()[:40]
+    if not name:
+        return None
+    now = _now()
+    return {
+        "id": _slug_role_id(str(raw.get("id") or name))[:60],
+        "name": name,
+        "summary": str(raw.get("summary") or "").strip()[:500],
+        "instructions": str(raw.get("instructions") or "").strip()[:6000],
+        "max_parallel": _normalize_max_parallel(raw.get("max_parallel")),
+        "created_at": str(raw.get("created_at") or now),
+        "updated_at": str(raw.get("updated_at") or now),
+    }
+
+
+def _legacy_card_message(card: dict[str, Any], fallback_ts: str) -> dict[str, Any] | None:
+    text = _card_text(card)
+    if not text.strip():
+        return None
+    return {
+        "id": "msg_legacy_" + str(card.get("id") or _uid("card")),
+        "sender": "supervisor",
+        "text": "**对齐方案**\n\n" + text,
+        "ts": str(card.get("created_at") or fallback_ts),
+    }
+
+
+def _legacy_result_message(result: dict[str, Any], fallback_ts: str) -> dict[str, Any] | None:
+    text = _result_text(result)
+    if not text.strip():
+        return None
+    return {
+        "id": "msg_legacy_" + str(result.get("id") or _uid("res")),
+        "sender": "supervisor",
+        "text": "**结果汇报**\n\n" + text,
+        "ts": str(result.get("created_at") or fallback_ts),
+    }
+
+
+def _merge_legacy_messages(messages: list[dict[str, Any]], legacy: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not legacy:
+        return messages
+
+    def priority(msg: dict[str, Any], is_legacy: bool) -> int:
+        if is_legacy:
+            return 2
+        sender = msg.get("sender")
+        if sender == "boss":
+            return 0
+        if sender == "supervisor":
+            return 1
+        return 3
+
+    events: list[tuple[str, int, int, dict[str, Any]]] = []
+    for idx, msg in enumerate(messages):
+        events.append((str(msg.get("ts") or ""), priority(msg, False), idx, msg))
+    for idx, msg in enumerate(legacy):
+        events.append((str(msg.get("ts") or ""), priority(msg, True), idx + 100000, msg))
+    events.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [item[3] for item in events]
+
+
 def _normalize_task(raw: dict[str, Any]) -> dict[str, Any]:
+    raw_cards = [c for c in (raw.get("cards") or []) if isinstance(c, dict)]
+    raw_results = [r for r in (raw.get("results") or []) if isinstance(r, dict)]
     task = dict(raw)
     task.setdefault("id", _uid("task"))
     task.setdefault("title", "新对话")
-    task.setdefault("status", "aligning")
-    task.setdefault("created_at", _now())
-    task.setdefault("updated_at", task.get("created_at") or _now())
+    now = _now()
+    task.setdefault("created_at", now)
+    task.setdefault("updated_at", task.get("created_at") or now)
     task["thinking"] = False
-    task.setdefault("messages", [])
-    task.setdefault("history", [])
-    task.setdefault("cards", [])
-    task.setdefault("active_card_id", None)
-    task.setdefault("worker_runs", [])
-    task.setdefault("results", [])
-    task.setdefault("active_result_id", None)
-    task.setdefault("approvals", [])
+    task["archived"] = bool(task.get("archived"))
+    task.setdefault("archived_at", None)
+    messages = [dict(m) for m in (task.get("messages") or []) if isinstance(m, dict)]
+    fallback_ts = str(task.get("updated_at") or now)
+    legacy: list[dict[str, Any]] = []
+    for card in raw_cards:
+        msg = _legacy_card_message(card, fallback_ts)
+        if msg is not None:
+            legacy.append(msg)
+    for result in raw_results:
+        msg = _legacy_result_message(result, fallback_ts)
+        if msg is not None:
+            legacy.append(msg)
+    existing_ids = {m.get("id") for m in messages}
+    legacy = [m for m in legacy if m.get("id") not in existing_ids]
+    task["messages"] = _merge_legacy_messages(messages, legacy)
+    history: list[dict[str, Any]] = []
+    for entry in task.get("history") or []:
+        if not isinstance(entry, dict):
+            continue
+        item = dict(entry)
+        content = str(item.get("content") or "")
+        if content.startswith("【对齐卡】\n"):
+            item["content"] = "（历史对齐方案）\n" + content[len("【对齐卡】\n") :]
+        elif content.startswith("【结果卡】\n"):
+            item["content"] = "（历史结果汇报）\n" + content[len("【结果卡】\n") :]
+        elif content.startswith("老板已点了「按这个做」"):
+            item["content"] = "（历史记录：老板当时同意了方案）"
+        history.append(item)
+    task["history"] = history
+    runs = [r for r in (task.get("worker_runs") or []) if isinstance(r, dict)]
+    seen_names: set[str] = set()
+    counters: dict[str, int] = {}
+    for run in runs:
+        base = str(run.get("role_name") or "worker").strip() or "worker"
+        raw_name = str(run.get("name") or "").strip().lstrip("@")[:30]
+        if raw_name and raw_name.lower() not in seen_names:
+            name = raw_name
+        else:
+            idx = counters.get(base, 0) + 1
+            while f"{base}-{idx}".lower() in seen_names:
+                idx += 1
+            name = f"{base}-{idx}"[:30]
+            counters[base] = idx
+        run["name"] = name
+        seen_names.add(name.lower())
+    task["worker_runs"] = runs
+    task["approvals"] = [a for a in (task.get("approvals") or []) if isinstance(a, dict)]
+    for key in ("cards", "active_card_id", "results", "active_result_id"):
+        task.pop(key, None)
+    old_status = str(task.get("status") or "")
+    if any(run.get("status") == "working" for run in runs):
+        task["status"] = "working"
+    elif old_status == "done":
+        task["status"] = "done"
+    else:
+        task["status"] = "idle"
     return task
 
 
@@ -272,19 +395,37 @@ def _normalize_state(raw: dict[str, Any]) -> dict[str, Any]:
         for key, value in state["settings"].items():
             if key in settings and isinstance(value, str):
                 settings[key] = value
-    if settings.get("boss_preferences") == LEGACY_BOSS_PREFERENCES:
+    old_templates = {p.strip() for p in _OLD_DEFAULT_BOSS_PREFERENCES}
+    if str(settings.get("boss_preferences") or "").strip() in old_templates:
         settings["boss_preferences"] = DEFAULT_BOSS_PREFERENCES
     state["settings"] = settings
+    roles: list[dict[str, Any]] = []
+    seen_roles: set[str] = set()
+    for item in state.get("roles") or []:
+        if not isinstance(item, dict):
+            continue
+        role = _normalize_role(item)
+        if role is None or role["id"] in seen_roles:
+            continue
+        seen_roles.add(role["id"])
+        roles.append(role)
+    state["roles"] = roles
+    had_legacy_cards = any(
+        isinstance(t, dict) and (t.get("cards") or t.get("results")) for t in (state.get("tasks") or [])
+    )
     state["tasks"] = [_normalize_task(t) for t in (state.get("tasks") or []) if isinstance(t, dict)]
+    if had_legacy_cards:
+        state["_migrated_cards"] = True
     state.setdefault("active_task_id", None)
-    ids = {t["id"] for t in state["tasks"]}
+    visible = [t for t in state["tasks"] if not t.get("archived")]
+    ids = {t["id"] for t in visible}
     if state.get("active_task_id") not in ids:
-        state["active_task_id"] = state["tasks"][0]["id"] if state["tasks"] else None
+        state["active_task_id"] = visible[-1]["id"] if visible else None
     return state
 
 
 def demo_supervisor_state() -> dict[str, Any]:
-    """A read-only showcase state for --demo (two tasks: an alignment card and a result card)."""
+    """A read-only showcase state for --demo (two plain-chat conversations)."""
     now = _now()
     plan_card = {
         "id": "card_demo_plan",
@@ -432,10 +573,8 @@ def _summarize_args(name: str, args: dict[str, Any]) -> str:
         return "提交汇报"
     if name == "dispatch_worker":
         return str(args.get("task") or "")[:120]
-    if name == "submit_alignment_card":
-        return "提交对齐卡"
-    if name == "submit_result_card":
-        return "提交结果卡"
+    if name == "create_role":
+        return str(args.get("name") or "保存角色")[:60]
     try:
         return json.dumps(args, ensure_ascii=False)[:160]
     except (TypeError, ValueError):
@@ -443,7 +582,7 @@ def _summarize_args(name: str, args: dict[str, Any]) -> str:
 
 
 class SupervisorEngine:
-    """Focused supervisor task engine with hard approval gate and one worker at a time."""
+    """Focused supervisor chat engine with parallel role-based worker instances."""
 
     def __init__(
         self,
@@ -460,7 +599,15 @@ class SupervisorEngine:
         self._lock = asyncio.Lock()
         self._worker_tasks: dict[str, asyncio.Task[None]] = {}
         self._approval_waiters: dict[str, asyncio.Future[str]] = {}
+        self._pending_report_notes: dict[str, list[str]] = {}
+        self._report_schedulers: dict[str, asyncio.Task[None]] = {}
         self._closed = False
+        self._trace_task_id: str | None = None
+        self._trace_reasoning = ""
+        self._trace_steps: list[dict[str, Any]] = []
+        self._trace_started_at = 0.0
+        self._trace_elapsed_ms = 0
+        self._trace_last_notify = 0.0
         self._workspace_name = self._read_workspace_name()
         if state is not None:
             self.state = _normalize_state(state)
@@ -468,6 +615,11 @@ class SupervisorEngine:
             self.state = demo_supervisor_state()
         else:
             self.state = self._load()
+        if self.state.pop("_migrated_cards", False):
+            recovered = self.state.pop("_recovered", None)
+            self._save()
+            if recovered is not None:
+                self.state["_recovered"] = recovered
 
     # ---- persistence & basics ----------------------------------------
     @property
@@ -502,25 +654,20 @@ class SupervisorEngine:
     def _recover_interrupted(state: dict[str, Any]) -> None:
         changed = False
         for task in state["tasks"]:
-            interrupted = False
             for run in task.get("worker_runs", []):
                 if run.get("status") == "working":
                     run["status"] = "stopped"
                     run["finished_at"] = _now()
                     run["error"] = "上次运行被中断（服务重启）"
-                    interrupted = True
                     changed = True
             for approval in task.get("approvals", []):
                 if approval.get("status") == "pending":
                     approval["status"] = "cancelled"
                     approval["resolved_at"] = _now()
                     changed = True
-            if task.get("status") == "executing":
-                task["status"] = "reviewing"
+            if task.get("status") not in ("idle", "done"):
+                task["status"] = "idle"
                 changed = True
-                if interrupted:
-                    msg = {"id": _uid("msg"), "sender": "supervisor", "text": "上次执行被中断了。要重新开始的话告诉我，或者点「返工」让我重新派活。", "ts": _now()}
-                    task.setdefault("messages", []).append(msg)
             task["thinking"] = False
         if changed and state["tasks"]:
             state["_recovered"] = True
@@ -549,6 +696,89 @@ class SupervisorEngine:
         if self.demo:
             raise ValueError("演示模式仅展示界面，配置模型后可体验完整流程")
 
+    def _find_role(self, ref: str) -> dict[str, Any] | None:
+        clean = (ref or "").strip().lower()
+        if not clean:
+            return None
+        for role in self.state.get("roles") or []:
+            if clean in {str(role.get("id") or "").lower(), str(role.get("name") or "").lower()}:
+                return role
+        return None
+
+    def _reset_trace(self, task_id: str) -> None:
+        self._trace_task_id = task_id
+        self._trace_reasoning = ""
+        self._trace_steps = []
+        self._trace_started_at = time.monotonic()
+        self._trace_elapsed_ms = 0
+        self._trace_last_notify = 0.0
+
+    def _push_trace_step(self, kind: str, text: str) -> None:
+        clean = (text or "").strip()
+        if not clean:
+            return
+        if self._trace_steps and self._trace_steps[-1].get("text") == clean:
+            return
+        self._trace_steps.append({"id": _uid("step"), "kind": kind, "text": clean})
+        if len(self._trace_steps) > 8:
+            self._trace_steps = self._trace_steps[-8:]
+        try:
+            self._notify()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _on_model_delta(self, task_id: str, kind: str, text: str) -> None:
+        if self._trace_task_id != task_id or not text:
+            return
+        if kind == "reasoning":
+            self._trace_reasoning = (self._trace_reasoning + text)[-6000:]
+            now = time.monotonic()
+            if "\n" in text or now - self._trace_last_notify >= 0.18:
+                self._trace_last_notify = now
+                try:
+                    self._notify()
+                except Exception:  # noqa: BLE001
+                    pass
+        elif kind == "content":
+            if not any(step.get("kind") == "writing" for step in self._trace_steps):
+                self._push_trace_step("writing", "正在组织回复")
+
+    def _thinking_trace_for(self, task: dict[str, Any]) -> dict[str, Any]:
+        if self._trace_task_id != task.get("id"):
+            return {"steps": [], "reasoning": "", "elapsed_ms": 0}
+        if task.get("thinking") and self._trace_started_at:
+            elapsed = int((time.monotonic() - self._trace_started_at) * 1000)
+        else:
+            elapsed = self._trace_elapsed_ms
+        return {
+            "steps": [dict(step) for step in self._trace_steps],
+            "reasoning": self._trace_reasoning[-4000:],
+            "elapsed_ms": max(0, elapsed),
+        }
+
+    @staticmethod
+    def _tool_progress_label(name: str, args: dict[str, Any]) -> str:
+        if name == "read":
+            path = _as_text(args.get("path") or args.get("file_path"))
+            return f"查看文件 {path[:60]}" if path else "查看项目文件"
+        if name == "grep":
+            pattern = _as_text(args.get("pattern") or args.get("query"))
+            return f"搜索 {pattern[:40]}" if pattern else "搜索项目"
+        if name == "git_diff":
+            return "查看改动差异"
+        if name == "git_log":
+            return "查看提交记录"
+        if name == "create_role":
+            role_name = _as_text(args.get("name"))
+            return f"保存角色「{role_name[:30]}」" if role_name else "保存角色"
+        if name == "dispatch_worker":
+            worker_name = _as_text(args.get("name"))
+            if worker_name:
+                return f"安排 @{worker_name[:30]} 干活"
+            role = _as_text(args.get("role") or args.get("role_id"))
+            return f"安排 {role[:30]} 干活" if role else "安排 worker 干活"
+        return ""
+
     def _tasks(self) -> list[dict[str, Any]]:
         return list(self.state.get("tasks") or [])
 
@@ -562,9 +792,43 @@ class SupervisorEngine:
     def _active_task(self) -> dict[str, Any] | None:
         tid = self.state.get("active_task_id")
         for task in self._tasks():
-            if task.get("id") == tid:
+            if task.get("id") == tid and not task.get("archived"):
                 return task
         return None
+
+    def _next_visible_task_id_locked(self, exclude: str | None = None) -> str | None:
+        for task in reversed(self._tasks()):
+            if task.get("id") == exclude:
+                continue
+            if not task.get("archived"):
+                return str(task.get("id"))
+        return None
+
+    def _cancel_task_execution_locked(self, task: dict[str, Any], reason: str) -> None:
+        task["status"] = "idle"
+        task_id = str(task.get("id") or "")
+        self._pending_report_notes.pop(task_id, None)
+        scheduler = self._report_schedulers.pop(task_id, None)
+        if scheduler is not None and not scheduler.done():
+            scheduler.cancel()
+        for run in task.get("worker_runs", []):
+            if run.get("status") != "working":
+                continue
+            run["status"] = "stopped"
+            run["finished_at"] = _now()
+            run["error"] = reason
+            run["waiting_approval"] = None
+            worker_task = self._worker_tasks.pop(str(run.get("id") or ""), None)
+            if worker_task is not None and not worker_task.done():
+                worker_task.cancel()
+        for approval in task.get("approvals", []):
+            if approval.get("status") != "pending":
+                continue
+            approval["status"] = "cancelled"
+            approval["resolved_at"] = _now()
+            fut = self._approval_waiters.pop(str(approval.get("id") or ""), None)
+            if fut is not None and not fut.done():
+                fut.set_result("cancelled")
 
     def _touch(self, task: dict[str, Any]) -> None:
         task["updated_at"] = _now()
@@ -587,37 +851,7 @@ class SupervisorEngine:
         self.state["active_task_id"] = task["id"]
         return task
 
-    # ---- helpers for cards & workers ---------------------------------
-    @staticmethod
-    def _card_by_id(task: dict[str, Any], card_id: str | None) -> dict[str, Any] | None:
-        if not card_id:
-            return None
-        for card in task.get("cards", []):
-            if card.get("id") == card_id:
-                return card
-        return None
-
-    def _approved_card(self, task: dict[str, Any]) -> dict[str, Any] | None:
-        for card in reversed(task.get("cards", [])):
-            if card.get("status") == "approved":
-                return card
-        return None
-
-    def _active_card(self, task: dict[str, Any]) -> dict[str, Any] | None:
-        card = self._card_by_id(task, task.get("active_card_id"))
-        if card is not None and card.get("status") in ("pending", "approved"):
-            return card
-        return None
-
-    def _active_result(self, task: dict[str, Any]) -> dict[str, Any] | None:
-        rid = task.get("active_result_id")
-        if not rid:
-            return None
-        for result in task.get("results", []):
-            if result.get("id") == rid and result.get("status") in ("pending", "accepted"):
-                return result
-        return None
-
+    # ---- helpers for workers -----------------------------------------
     @staticmethod
     def _active_worker(task: dict[str, Any]) -> dict[str, Any] | None:
         for run in task.get("worker_runs", []):
@@ -631,18 +865,64 @@ class SupervisorEngine:
         return runs[-1] if runs else None
 
     @staticmethod
-    def _latest_finished_worker(task: dict[str, Any]) -> dict[str, Any] | None:
-        for run in reversed(task.get("worker_runs", [])):
-            if run.get("status") in ("done", "failed"):
-                return run
-        return None
-
-    @staticmethod
     def _pending_approval(task: dict[str, Any]) -> dict[str, Any] | None:
         for approval in task.get("approvals", []):
             if approval.get("status") == "pending":
                 return approval
         return None
+
+    @staticmethod
+    def _running_for_role(task: dict[str, Any], role: dict[str, Any] | None) -> list[dict[str, Any]]:
+        runs = [r for r in (task.get("worker_runs") or []) if r.get("status") == "working"]
+        if role is None:
+            return [r for r in runs if not str(r.get("role_id") or "").strip() and not str(r.get("role_name") or "").strip()]
+        rid = str(role.get("id") or "")
+        rname = str(role.get("name") or "")
+        return [
+            r
+            for r in runs
+            if (rid and str(r.get("role_id") or "") == rid) or (rname and str(r.get("role_name") or "") == rname)
+        ]
+
+    def _schedule_report_turn(self, task_id: str) -> None:
+        existing = self._report_schedulers.get(task_id)
+        if existing is not None and not existing.done():
+            return
+        self._report_schedulers[task_id] = asyncio.create_task(self._report_turn_runner(task_id))
+
+    async def _report_turn_runner(self, task_id: str) -> None:
+        try:
+            await asyncio.sleep(0.15)
+            async with self._lock:
+                if self._closed:
+                    return
+                notes = self._pending_report_notes.pop(task_id, [])
+                task = next((t for t in self._tasks() if t.get("id") == task_id), None)
+                if not notes or task is None or task.get("archived"):
+                    return
+                await self._run_supervisor_turn_locked(task_id, "worker_done")
+        except asyncio.CancelledError:
+            raise
+        finally:
+            current = asyncio.current_task()
+            if self._report_schedulers.get(task_id) is current:
+                self._report_schedulers.pop(task_id, None)
+            if self._pending_report_notes.get(task_id) and not self._closed:
+                self._schedule_report_turn(task_id)
+
+    @staticmethod
+    def _claim_worker_name(task: dict[str, Any], requested: str, role: dict[str, Any] | None) -> tuple[str, str]:
+        clean = re.sub(r"\s+", " ", (requested or "").strip().lstrip("@")).strip()[:30]
+        used = {str(r.get("name") or "").lower() for r in (task.get("worker_runs") or [])}
+        if clean:
+            if clean.lower() in used:
+                return "", f"已经有叫 @{clean} 的 worker 了，请换一个名字。"
+            return clean, ""
+        base = str((role or {}).get("name") or "worker").strip()[:24] or "worker"
+        idx = 1
+        while f"{base}-{idx}".lower() in used:
+            idx += 1
+        return f"{base}-{idx}", ""
 
     # ---- snapshot -----------------------------------------------------
     def _workspace_payload(self) -> dict[str, Any]:
@@ -670,16 +950,17 @@ class SupervisorEngine:
     def task_summaries(self) -> list[dict[str, Any]]:
         summaries = []
         for task in self._tasks():
+            if task.get("archived"):
+                continue
+            working_count = sum(1 for run in (task.get("worker_runs") or []) if run.get("status") == "working")
             summaries.append(
                 {
                     "id": task.get("id"),
                     "title": task.get("title") or "新对话",
-                    "status": task.get("status") or "aligning",
+                    "status": task.get("status") or "idle",
                     "updated_at": task.get("updated_at") or task.get("created_at"),
-                    "working": bool(self._active_worker(task)),
-                    "card_pending": bool(
-                        (card := self._active_card(task)) is not None and card.get("status") == "pending"
-                    ),
+                    "working": working_count > 0,
+                    "working_count": working_count,
                 }
             )
         return summaries
@@ -695,103 +976,117 @@ class SupervisorEngine:
             "model_configured": bool(self.demo or self.models.resolve(None) is not None),
             "default_model": default_model,
             "settings": self._settings_payload(),
+            "supervisor_prompt": SUPERVISOR_SYSTEM_PROMPT.strip(),
+            "roles": [
+                {
+                    "id": r.get("id"),
+                    "name": r.get("name"),
+                    "summary": r.get("summary"),
+                    "instructions": r.get("instructions"),
+                    "max_parallel": int(r.get("max_parallel") or DEFAULT_ROLE_MAX_PARALLEL),
+                    "created_at": r.get("created_at"),
+                    "updated_at": r.get("updated_at"),
+                }
+                for r in (self.state.get("roles") or [])
+            ],
             "active_task_id": active.get("id") if active else None,
             "thinking": bool(active.get("thinking")) if active else False,
             "tasks": summaries,
             "task": self._task_view(active) if active else None,
         }
 
+    @staticmethod
+    def _worker_view(worker: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": worker.get("id"),
+            "name": str(worker.get("name") or ""),
+            "task": worker.get("task"),
+            "status": worker.get("status"),
+            "started_at": worker.get("started_at"),
+            "finished_at": worker.get("finished_at"),
+            "steps": list(worker.get("steps") or [])[-60:],
+            "report": worker.get("report"),
+            "error": worker.get("error") or "",
+            "changed_files": list(worker.get("changed_files") or []),
+            "branch": worker.get("branch") or "",
+            "worktree": worker.get("worktree") or "",
+            "waiting_approval": worker.get("waiting_approval"),
+            "role_id": worker.get("role_id") or "",
+            "role_name": worker.get("role_name") or "",
+        }
+
+    @staticmethod
+    def _approval_view(task: dict[str, Any], approval: dict[str, Any]) -> dict[str, Any]:
+        out = dict(approval)
+        run = next((r for r in (task.get("worker_runs") or []) if r.get("id") == approval.get("worker_run_id")), None)
+        if run is not None:
+            out["worker_name"] = str(run.get("name") or "")
+            out["worker_role"] = str(run.get("role_name") or "")
+        return out
+
     def _task_view(self, task: dict[str, Any]) -> dict[str, Any]:
-        card = self._active_card(task)
-        result = self._active_result(task)
-        worker = self._last_worker(task)
-        worker_view = None
-        if worker is not None:
-            worker_view = {
-                "id": worker.get("id"),
-                "task": worker.get("task"),
-                "status": worker.get("status"),
-                "started_at": worker.get("started_at"),
-                "finished_at": worker.get("finished_at"),
-                "steps": list(worker.get("steps") or [])[-60:],
-                "report": worker.get("report"),
-                "error": worker.get("error") or "",
-                "changed_files": list(worker.get("changed_files") or []),
-                "branch": worker.get("branch") or "",
-                "worktree": worker.get("worktree") or "",
-                "waiting_approval": worker.get("waiting_approval"),
-            }
-        approval = self._pending_approval(task)
+        workers = [self._worker_view(run) for run in (task.get("worker_runs") or [])]
+        worker_view = workers[-1] if workers else None
+        approvals = [
+            self._approval_view(task, approval)
+            for approval in (task.get("approvals") or [])
+            if approval.get("status") == "pending"
+        ]
+        approval = approvals[0] if approvals else None
+        trace = self._thinking_trace_for(task)
         return {
             "id": task.get("id"),
             "title": task.get("title") or "新对话",
-            "status": task.get("status") or "aligning",
+            "status": task.get("status") or "idle",
             "created_at": task.get("created_at"),
             "updated_at": task.get("updated_at"),
             "thinking": bool(task.get("thinking")),
+            "thinking_steps": trace["steps"],
+            "thinking_reasoning": trace["reasoning"],
+            "thinking_elapsed_ms": trace["elapsed_ms"],
             "messages": list(task.get("messages") or []),
-            "card": card,
+            "workers": workers,
             "worker": worker_view,
-            "result": result,
             "pending_approval": approval,
+            "pending_approvals": approvals,
         }
 
     # ---- supervisor prompt & tools -----------------------------------
-    def _state_instruction(self, task: dict[str, Any], trigger: str) -> str:
-        status = task.get("status")
-        active_worker = self._active_worker(task)
-        card = self._active_card(task)
-        approved = self._approved_card(task)
-        lines: list[str] = []
-        if status in ("aligning", "awaiting_approval"):
-            lines.append(
-                "现在处于对齐阶段：只能只读了解项目、用大白话和老板确认关键问题，"
-                "或调用 submit_alignment_card 提交对齐卡。绝对不要派工、不要假设老板已经同意。"
-            )
-            if card is not None and card.get("status") == "pending":
-                lines.append("已有一张对齐卡等待老板确认；如果老板提出修改，请修订后重新提交对齐卡。")
-        elif active_worker is not None:
-            lines.append("worker 正在干活，你暂时看不到它的中间步骤。不要派新活；如果老板问起，简短说明进度并建议等待或停止。")
-        elif approved is not None:
-            lines.append(
-                "方案已获老板批准，你正在执行阶段：可以调用 dispatch_worker 把工单派给 worker；"
-                "worker 已完成后，用 submit_result_card 向老板汇报；若方案需调整，重新 submit_alignment_card 请老板确认。"
-            )
-        else:
-            lines.append("当前没有已批准方案，请先和老板对齐并调用 submit_alignment_card。")
-        if trigger == "approved":
-            lines.append("老板刚点了「按这个做」：请立刻调用 dispatch_worker 派工给 worker，不要只回复文字。")
-        elif trigger == "worker_done":
-            last = self._last_worker(task)
-            last_status = (last or {}).get("status")
-            if last_status == "failed":
-                lines.append("worker 执行失败，请查看回报，用大白话向老板说明并给出下一步建议（调用 submit_result_card），或重新派工/调整方案。")
-            else:
-                lines.append("worker 已完成工作，请检查回报：用 submit_result_card 用大白话向老板汇报；如还需补做可再次 dispatch_worker；如方案需变则重新提交对齐卡。")
-        elif trigger == "rework":
-            lines.append("老板要求返工：按老板的反馈继续派工（dispatch_worker）或先调整方案（submit_alignment_card）。")
-        elif trigger == "revise":
-            lines.append("老板要求继续修改方案：请根据反馈修订并重新提交对齐卡。")
-        return "\n".join(lines)
-
     def _build_supervisor_messages(self, task: dict[str, Any], trigger: str, extra_note: str = "") -> list[dict[str, Any]]:
+        del trigger
         settings = self._settings_payload()
-        card = self._approved_card(task) or self._active_card(task)
         notice = ""
         if self._recovered_flag():
-            notice = "（提示：上次服务重启过，未完成的 worker 已标记为停止。）\n"
-        system_parts = [
-            SUPERVISOR_SYSTEM_PROMPT.strip(),
-            "## 老板偏好（必须遵守）\n" + (settings["boss_preferences"] or DEFAULT_BOSS_PREFERENCES),
-            "## 当前状态\n任务："
-            + (task.get("title") or "新对话")
-            + "\n阶段："
-            + self._status_label(str(task.get("status") or "aligning"))
-            + "\n"
-            + self._state_instruction(task, trigger),
-            "## 当前方案" + "\n" + (_card_text(card) if card is not None else "（暂无）"),
-            "## 工作目录\n" + (str(self.root) if self.root is not None else "（演示模式）") + "\n只读查看可用 read / grep / git_diff / git_log。",
-        ]
+            notice = "（提示：上次服务重启过，未完成的 worker 已标记为停止。）"
+        roles = self.state.get("roles") or []
+        system_parts = [SUPERVISOR_SYSTEM_PROMPT.strip()]
+        prefs = str(settings.get("boss_preferences") or "").strip()
+        if prefs:
+            system_parts.append("## 老板偏好\n" + prefs)
+        if roles:
+            role_lines = "\n".join(
+                f"- {r.get('name')}（id: {r.get('id')}，并行度上限 {int(r.get('max_parallel') or DEFAULT_ROLE_MAX_PARALLEL)}）：{r.get('summary') or '（无简介）'}"
+                for r in roles
+            )
+            system_parts.append("## 已创建的角色\n" + role_lines)
+        runs = task.get("worker_runs") or []
+        if runs:
+            status_names = {"working": "干活中", "done": "已完成", "failed": "失败", "stopped": "已停止"}
+            worker_lines = []
+            for run in runs[-12:]:
+                label = "@" + str(run.get("name") or "worker")
+                role_name = str(run.get("role_name") or "")
+                if role_name:
+                    label += f"（{role_name}）"
+                worker_lines.append(
+                    f"- {label}：{status_names.get(str(run.get('status') or ''), str(run.get('status') or ''))}"
+                )
+            system_parts.append("## worker 实例\n" + "\n".join(worker_lines))
+        system_parts.append(
+            "## 工作目录\n"
+            + (str(self.root) if self.root is not None else "（演示模式）")
+            + "\n查看项目可用 read / grep / git_diff / git_log。"
+        )
         messages: list[dict[str, Any]] = [{"role": "system", "content": "\n\n".join(p for p in system_parts if p)}]
         if notice:
             messages.append({"role": "user", "content": notice})
@@ -808,30 +1103,17 @@ class SupervisorEngine:
         flag = bool(self.state.pop("_recovered", False))
         return flag
 
-    @staticmethod
-    def _status_label(status: str) -> str:
-        return {
-            "aligning": "对齐中",
-            "awaiting_approval": "等你确认",
-            "executing": "执行中",
-            "reviewing": "待验收",
-            "done": "已完成",
-        }.get(status, status)
-
     def _supervisor_tools(self, task: dict[str, Any]) -> list[dict[str, Any]]:
+        del task
         read_specs = list(domain_tool_specs(list(READ_TOOLS)))
-        if self._active_worker(task) is not None:
-            return read_specs
-        specs = read_specs + [ALIGNMENT_TOOL_SPEC]
-        status = task.get("status")
-        if status in ("executing", "reviewing") and self._approved_card(task) is not None:
-            specs.append(DISPATCH_TOOL_SPEC)
-        if status in ("executing", "reviewing") and self._latest_finished_worker(task) is not None:
-            specs.append(RESULT_TOOL_SPEC)
-        return specs
+        return read_specs + [CREATE_ROLE_TOOL_SPEC, DISPATCH_TOOL_SPEC]
 
     # ---- supervisor tool execution (all *_locked assume lock held) ----
     async def _exec_supervisor_tool_locked(self, task: dict[str, Any], name: str, args: dict[str, Any]) -> tuple[str, bool]:
+        if self._trace_task_id == task.get("id") and task.get("thinking"):
+            step_label = self._tool_progress_label(name, args)
+            if step_label:
+                self._push_trace_step("tool", step_label)
         if name in READ_TOOLS:
             tool = DOMAIN_TOOLS.get(name)
             if tool is None:
@@ -843,136 +1125,107 @@ class SupervisorEngine:
             except Exception as exc:  # noqa: BLE001
                 out = f"工具执行失败：{exc}"
             return str(out)[:4000], False
-        if name == "submit_alignment_card":
-            if self._active_worker(task) is not None:
-                return "worker 正在干活，现在不能改方案；等它完成或先停止 worker。", False
-            understanding = _as_text(args.get("understanding"))
-            plan = _as_text(args.get("plan"))
-            risks = _as_text(args.get("risks"))
-            questions = _as_list(args.get("questions"))
-            if not plan:
-                return "对齐卡缺少「打算怎么做」（plan），请写清楚后再提交。", False
-            if not understanding:
-                understanding = "（CoCo 没有写明理解）"
+        if name == "create_role":
+            if self.demo:
+                return "演示模式不支持创建角色。", False
+            role_name = _as_text(args.get("name"))[:40]
+            if not role_name:
+                return "创建角色缺少 name。", False
+            max_parallel: int | None = None
+            raw_parallel = args.get("max_parallel")
+            if raw_parallel is not None and raw_parallel != "":
+                try:
+                    max_parallel = int(raw_parallel)
+                except (TypeError, ValueError):
+                    return f"max_parallel 必须是 1-{MAX_ROLE_MAX_PARALLEL} 的整数。", False
+                if max_parallel < 1 or max_parallel > MAX_ROLE_MAX_PARALLEL:
+                    return f"max_parallel 需在 1-{MAX_ROLE_MAX_PARALLEL} 之间。", False
+            role_id = _slug_role_id(_as_text(args.get("id")) or role_name)
+            roles = self.state.setdefault("roles", [])
+            existing: dict[str, Any] | None = None
+            for role in roles:
+                if str(role.get("id") or "").lower() == role_id.lower():
+                    existing = role
+                    break
+            if existing is None:
+                existing = self._find_role(role_name)
+            summary = _as_text(args.get("summary"))[:500]
+            instructions = _as_text(args.get("instructions"))[:6000]
             now = _now()
-            for existing in task.get("cards", []):
-                if existing.get("status") in ("pending", "approved"):
-                    existing["status"] = "superseded"
-            for result in task.get("results", []):
-                if result.get("status") == "pending":
-                    result["status"] = "superseded"
-            task["active_result_id"] = None
-            card = {
-                "id": _uid("card"),
-                "understanding": understanding,
-                "plan": plan,
-                "risks": risks,
-                "questions": questions,
-                "status": "pending",
-                "created_at": now,
-                "feedback": "",
-            }
-            task.setdefault("cards", []).append(card)
-            task["active_card_id"] = card["id"]
-            task["status"] = "awaiting_approval"
-            self._append_history(task, "assistant", "【对齐卡】\n" + _card_text(card))
-            self._touch(task)
-            return "对齐卡已提交，等待老板点「按这个做」或「再改改」。在老板确认前不要派工或做任何修改。", True
-        if name == "dispatch_worker":
-            if task.get("status") not in ("executing", "reviewing"):
-                return "老板还没有批准方案，不能派活。请先提交对齐卡并等老板点「按这个做」。", False
-            approved = self._approved_card(task)
-            if approved is None:
-                return "还没有已批准的对齐方案，不能派工。", False
-            if self._active_worker(task) is not None:
-                return "已经有 worker 在干活了，等它完成或先停止它。", False
-            brief = _as_text(args.get("task"))
-            if not brief:
-                return "派工缺少 task 工单说明。", False
-            for result in task.get("results", []):
-                if result.get("status") == "pending":
-                    result["status"] = "superseded"
-            task["active_result_id"] = None
-            run = _new_run(brief)
-            task.setdefault("worker_runs", []).append(run)
-            task["status"] = "executing"
+            if existing is None:
+                if any(str(r.get("id")) == role_id for r in roles):
+                    role_id = _slug_role_id(role_id + "-" + uuid4().hex[:4])
+                role = {
+                    "id": role_id,
+                    "name": role_name,
+                    "summary": summary,
+                    "instructions": instructions,
+                    "max_parallel": max_parallel if max_parallel is not None else DEFAULT_ROLE_MAX_PARALLEL,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                roles.append(role)
+                action = "创建"
+            else:
+                existing["name"] = role_name
+                if summary:
+                    existing["summary"] = summary
+                if instructions:
+                    existing["instructions"] = instructions
+                if max_parallel is not None:
+                    existing["max_parallel"] = max_parallel
+                existing["max_parallel"] = _normalize_max_parallel(existing.get("max_parallel"))
+                existing["updated_at"] = now
+                role = existing
+                action = "更新"
             self._touch(task)
             self._save()
             self._notify()
-            card_snapshot = dict(approved)
-            worker_task = asyncio.create_task(self._run_worker(task["id"], run["id"], brief, card_snapshot))
-            self._worker_tasks[run["id"]] = worker_task
-            return f"已派工给 worker（工单 {run['id']}），等 worker 完成后会汇报。", False
-        if name == "submit_result_card":
-            if self._active_worker(task) is not None:
-                return "worker 还在干活，等它完成后再向老板汇报。", False
-            if task.get("status") not in ("executing", "reviewing"):
-                return "现在不是汇报结果的阶段。", False
-            finished = self._latest_finished_worker(task)
-            if finished is None:
-                return "还没有 worker 完成工作，不能生成结果卡。", False
-            conclusion = _as_text(args.get("conclusion"))
-            done = _as_text(args.get("done"))
-            verification = _as_text(args.get("verification"))
-            risks = _as_text(args.get("risks"))
-            next_step = _as_text(args.get("next_step"))
-            if not conclusion:
-                return "结果卡缺少结论（conclusion），请用一句大白话写清结果。", False
-            for existing in task.get("results", []):
-                if existing.get("status") in ("pending", "accepted"):
-                    existing["status"] = "superseded"
-            result = {
-                "id": _uid("res"),
-                "conclusion": conclusion,
-                "done": done,
-                "verification": verification,
-                "risks": risks,
-                "next_step": next_step,
-                "status": "pending",
-                "created_at": _now(),
-            }
-            task.setdefault("results", []).append(result)
-            task["active_result_id"] = result["id"]
-            task["status"] = "reviewing"
-            self._append_history(task, "assistant", "【结果卡】\n" + _result_text(result))
+            return (
+                f"已{action}角色「{role['name']}」（id: {role['id']}，并行度上限 {role['max_parallel']}）。"
+                "直接回复老板即可；之后派工时可以在 dispatch_worker 的 role 参数里填这个 id 或角色名，并用 name 参数给 worker 起名。"
+            ), False
+        if name == "dispatch_worker":
+            brief = _as_text(args.get("task"))
+            if not brief:
+                return "派工缺少 task 工单说明。", False
+            role_ref = _as_text(args.get("role") or args.get("role_id"))
+            role = self._find_role(role_ref) if role_ref else None
+            if role_ref and role is None:
+                available = "、".join(
+                    f"{r.get('name')}({r.get('id')})" for r in (self.state.get("roles") or [])
+                ) or "（暂无）"
+                return f"找不到角色「{role_ref}」。当前角色：{available}。可以先用 create_role 创建，或省略 role 使用默认 worker。", False
+            worker_name, name_error = self._claim_worker_name(task, _as_text(args.get("name")), role)
+            if name_error:
+                return name_error, False
+            limit = int(role.get("max_parallel") or DEFAULT_ROLE_MAX_PARALLEL) if role is not None else DEFAULT_ROLE_MAX_PARALLEL
+            running_for_role = self._running_for_role(task, role)
+            if len(running_for_role) >= limit:
+                role_desc = f"角色「{role['name']}」" if role is not None else "默认 worker"
+                return f"{role_desc}并行度已满（{len(running_for_role)}/{limit}），可以等已有 worker 完成，或调整该角色并行度上限。", False
+            run = _new_run(brief)
+            run["name"] = worker_name
+            if role is not None:
+                run["role_id"] = str(role.get("id") or "")
+                run["role_name"] = str(role.get("name") or "")
+                run["role_summary"] = str(role.get("summary") or "")
+                run["role_instructions"] = str(role.get("instructions") or "")
+            task.setdefault("worker_runs", []).append(run)
+            task["status"] = "working"
             self._touch(task)
-            return "结果卡已发给老板，等待老板验收或要求返工。", True
+            self._save()
+            self._notify()
+            worker_task = asyncio.create_task(self._run_worker(task["id"], run["id"], brief, role, worker_name))
+            self._worker_tasks[run["id"]] = worker_task
+            role_desc = f"角色「{role['name']}」" if role is not None else "默认 worker"
+            return (
+                f"已派工给 @{worker_name}（{role_desc}，工单 {run['id']}，当前并行 {len(running_for_role) + 1}/{limit}）。"
+                "它会和其他 worker 并行干活，完成后会回报。"
+            ), False
         return f"未知工具：{name}", False
 
     # ---- supervisor model turn ---------------------------------------
-    def _pending_action_needed(self, task: dict[str, Any], trigger: str) -> bool:
-        if self._active_worker(task) is not None:
-            return False
-        status = task.get("status")
-        if trigger == "worker_done" and status in ("executing", "reviewing"):
-            return self._active_result(task) is None and self._latest_finished_worker(task) is not None
-        if trigger == "approved" and status == "executing":
-            return self._approved_card(task) is not None
-        if trigger == "rework" and status in ("executing", "reviewing"):
-            return True
-        return False
-
-    def _fallback_result_card_locked(self, task: dict[str, Any], text: str) -> None:
-        finished = self._latest_finished_worker(task)
-        if finished is None:
-            return
-        report = finished.get("report") or {}
-        result = {
-            "id": _uid("res"),
-            "conclusion": (text or "").strip()[:2000] or "worker 已完成工作。",
-            "done": str(report.get("summary") or ""),
-            "verification": str(report.get("verification") or ""),
-            "risks": str(report.get("risks") or ""),
-            "next_step": "",
-            "status": "pending",
-            "created_at": _now(),
-        }
-        task.setdefault("results", []).append(result)
-        task["active_result_id"] = result["id"]
-        task["status"] = "reviewing"
-        self._append_history(task, "assistant", "【结果卡】\n" + _result_text(result))
-        self._touch(task)
-
     async def _run_supervisor_turn_locked(self, task_id: str, trigger: str, extra_note: str = "") -> None:
         task = self._task(task_id)
         model_ref = str(self.state["settings"].get("supervisor_model") or "default")
@@ -983,39 +1236,47 @@ class SupervisorEngine:
             self._save()
             self._notify()
             return
+        self._reset_trace(task["id"])
+        initial_step = {
+            "boss": "思考你的问题",
+            "worker_done": "查看 worker 回报",
+        }.get(trigger, "思考下一步")
+        self._trace_steps.append({"id": _uid("step"), "kind": "phase", "text": initial_step})
         task["thinking"] = True
         self._touch(task)
         self._save()
         self._notify()
         messages = self._build_supervisor_messages(task, trigger, extra_note)
-        nudge_used = 0
         effort = self._effort_for(model, self.state["settings"].get("supervisor_reasoning_effort"))
         try:
             for _ in range(MAX_SUPERVISOR_STEPS):
                 tools = self._supervisor_tools(task)
                 try:
-                    reply = await chat(model, messages, tools, temperature=0.2, reasoning_effort=effort)
+                    reply = await chat(
+                        model,
+                        messages,
+                        tools,
+                        temperature=0.2,
+                        reasoning_effort=effort,
+                        on_delta=lambda kind, text: self._on_model_delta(task["id"], kind, text),
+                    )
                 except LLMError as exc:
                     self._append_message(task, "system", f"CoCo 调用模型失败：{exc}。可以直接再发一次，或检查模型配置。")
                     break
                 except Exception as exc:  # noqa: BLE001
                     self._append_message(task, "system", f"CoCo 调用模型失败：{exc}")
                     break
+                if reply.reasoning and not self._trace_reasoning:
+                    self._trace_reasoning = reply.reasoning[-6000:]
+                    try:
+                        self._notify()
+                    except Exception:  # noqa: BLE001
+                        pass
                 if not reply.tool_calls:
                     text = (reply.content or "").strip()
-                    need_action = self._pending_action_needed(task, trigger)
-                    if need_action and nudge_used < 1:
-                        nudge_used += 1
-                        if text:
-                            messages.append({"role": "assistant", "content": text})
-                        nudge = "（系统提醒）不要只回复文字，请按当前阶段调用合适的工具：submit_alignment_card / dispatch_worker / submit_result_card。"
-                        messages.append({"role": "user", "content": nudge})
-                        continue
                     if text:
                         self._append_message(task, "supervisor", text)
                         self._append_history(task, "assistant", text)
-                    if need_action and trigger == "worker_done":
-                        self._fallback_result_card_locked(task, text or "worker 已完成工作。")
                     break
                 assistant_msg: dict[str, Any] = {
                     "role": "assistant",
@@ -1053,6 +1314,8 @@ class SupervisorEngine:
                 if stop_turn:
                     break
         finally:
+            if self._trace_task_id == task.get("id") and self._trace_started_at:
+                self._trace_elapsed_ms = int((time.monotonic() - self._trace_started_at) * 1000)
             task["thinking"] = False
             self._touch(task)
             self._save()
@@ -1068,6 +1331,8 @@ class SupervisorEngine:
             task: dict[str, Any] | None
             if task_id:
                 task = self._task(task_id)
+                if task.get("archived"):
+                    raise ValueError("这个对话已归档，无法继续发送消息")
             else:
                 task = self._active_task()
             if task is None or task.get("status") == "done":
@@ -1094,119 +1359,94 @@ class SupervisorEngine:
     async def activate_task(self, task_id: str) -> dict[str, Any]:
         async with self._lock:
             task = self._task(task_id)
+            if task.get("archived"):
+                raise ValueError("这个对话已归档")
             self.state["active_task_id"] = task["id"]
             self._save()
             self._notify()
             return self.snapshot()
 
-    async def approve_card(self, task_id: str | None = None) -> dict[str, Any]:
+    async def rename_task(self, task_id: str, title: str) -> dict[str, Any]:
         self._require_not_demo()
-        async with self._lock:
-            task = self._task(task_id)
-            if task.get("status") != "awaiting_approval":
-                raise ValueError("当前没有待确认的对齐方案")
-            card = self._active_card(task)
-            if card is None or card.get("status") != "pending":
-                raise ValueError("当前没有待确认的对齐方案")
-            card["status"] = "approved"
-            task["status"] = "executing"
-            self._append_message(task, "system", "你点了「按这个做」，方案已批准。")
-            self._append_history(
-                task,
-                "user",
-                "老板已点了「按这个做」，方案批准。请按方案调用 dispatch_worker 派工给 worker。",
-            )
-            self._touch(task)
-            self._save()
-            self._notify()
-            await self._run_supervisor_turn_locked(task["id"], "approved")
-            return self.snapshot()
-
-    async def submit_feedback(self, text: str, task_id: str | None = None, kind: str = "auto") -> dict[str, Any]:
-        self._require_not_demo()
-        clean = (text or "").strip()
+        clean = " ".join((title or "").strip().split())
         if not clean:
-            raise ValueError("反馈不能为空")
+            raise ValueError("对话名称不能为空")
+        clean = clean[:60].rstrip()
         async with self._lock:
             task = self._task(task_id)
-            if self._active_worker(task) is not None:
-                raise ValueError("worker 正在干活，请先停止 worker再调整方案")
-            if kind == "auto":
-                kind = "revise" if task.get("status") in ("aligning", "awaiting_approval") else "rework"
-            if kind == "revise":
-                if task.get("status") not in ("aligning", "awaiting_approval"):
-                    raise ValueError("当前不在对齐阶段")
-                card = self._active_card(task)
-                if card is not None and card.get("status") == "pending":
-                    card["status"] = "superseded"
-                    card["feedback"] = clean
-                task["active_card_id"] = None
-                self._append_message(task, "boss", clean)
-                self._append_history(task, "user", "老板要求再改改方案：" + clean)
-                task["status"] = "aligning"
-                self._touch(task)
-                self._save()
-                self._notify()
-                await self._run_supervisor_turn_locked(task["id"], "revise")
-                return self.snapshot()
-            if kind == "rework":
-                if task.get("status") not in ("reviewing", "executing"):
-                    raise ValueError("当前没有可返工的结果")
-                result = self._active_result(task)
-                if result is not None:
-                    result["status"] = "superseded"
-                task["active_result_id"] = None
-                self._append_message(task, "boss", clean)
-                self._append_history(task, "user", "老板要求返工：" + clean)
-                task["status"] = "executing"
-                self._touch(task)
-                self._save()
-                self._notify()
-                await self._run_supervisor_turn_locked(task["id"], "rework")
-                return self.snapshot()
-            raise ValueError("未知的反馈类型")
-
-    async def accept_result(self, task_id: str | None = None) -> dict[str, Any]:
-        self._require_not_demo()
-        async with self._lock:
-            task = self._task(task_id)
-            result = self._active_result(task)
-            if task.get("status") != "reviewing" or result is None or result.get("status") != "pending":
-                raise ValueError("当前没有待验收的结果")
-            result["status"] = "accepted"
-            task["status"] = "done"
-            self._append_message(task, "system", "已验收通过，对话完成。")
+            task["title"] = clean or "新对话"
             self._touch(task)
             self._save()
             self._notify()
             return self.snapshot()
 
-    async def stop_worker(self, task_id: str | None = None) -> dict[str, Any]:
+    async def archive_task(self, task_id: str) -> dict[str, Any]:
         self._require_not_demo()
         async with self._lock:
             task = self._task(task_id)
-            run = self._active_worker(task)
-            if run is None:
-                raise ValueError("当前没有正在干活的worker")
-            run["status"] = "stopped"
-            run["finished_at"] = _now()
-            run["error"] = "老板停止了worker"
-            run["waiting_approval"] = None
-            for approval in task.get("approvals", []):
-                if approval.get("status") == "pending":
-                    approval["status"] = "cancelled"
-                    approval["resolved_at"] = _now()
-                    fut = self._approval_waiters.pop(str(approval.get("id") or ""), None)
-                    if fut is not None and not fut.done():
-                        fut.set_result("cancelled")
-            worker_task = self._worker_tasks.pop(run["id"], None)
-            if worker_task is not None and not worker_task.done():
-                worker_task.cancel()
-            task["status"] = "reviewing"
-            task["active_result_id"] = None
-            self._append_message(task, "system", "你停止了worker。")
-            self._append_message(task, "supervisor", "已经停下来了。要改方案还是继续，直接告诉我就行。")
-            self._append_history(task, "user", "老板停止了正在干活的worker。")
+            if not task.get("archived"):
+                self._cancel_task_execution_locked(task, "对话已归档")
+                task["archived"] = True
+                task["archived_at"] = _now()
+                task["thinking"] = False
+                self._touch(task)
+                if self.state.get("active_task_id") == task.get("id"):
+                    self.state["active_task_id"] = self._next_visible_task_id_locked(exclude=task.get("id"))
+                self._save()
+                self._notify()
+            return self.snapshot()
+
+    async def delete_task(self, task_id: str) -> dict[str, Any]:
+        self._require_not_demo()
+        async with self._lock:
+            task = self._task(task_id)
+            self._cancel_task_execution_locked(task, "对话已删除")
+            was_active = self.state.get("active_task_id") == task.get("id")
+            self.state["tasks"] = [t for t in self._tasks() if t.get("id") != task_id]
+            visible_ids = {t.get("id") for t in self.state["tasks"] if not t.get("archived")}
+            if was_active or self.state.get("active_task_id") not in visible_ids:
+                self.state["active_task_id"] = self._next_visible_task_id_locked()
+            self._save()
+            self._notify()
+            return self.snapshot()
+
+    async def stop_worker(self, task_id: str | None = None, run_id: str | None = None) -> dict[str, Any]:
+        self._require_not_demo()
+        async with self._lock:
+            task = self._task(task_id)
+            runs = task.get("worker_runs") or []
+            if run_id:
+                target = next((r for r in runs if r.get("id") == run_id), None)
+                if target is None:
+                    raise ValueError("找不到这个 worker")
+                if target.get("status") != "working":
+                    raise ValueError("这个 worker 已经不在干活了")
+                targets = [target]
+            else:
+                targets = [r for r in runs if r.get("status") == "working"]
+                if not targets:
+                    raise ValueError("当前没有正在干活的worker")
+            for run in targets:
+                rid = str(run.get("id") or "")
+                worker_name = str(run.get("name") or "worker")
+                run["status"] = "stopped"
+                run["finished_at"] = _now()
+                run["error"] = "老板停止了 worker"
+                run["waiting_approval"] = None
+                for approval in task.get("approvals", []):
+                    if approval.get("status") == "pending" and approval.get("worker_run_id") == rid:
+                        approval["status"] = "cancelled"
+                        approval["resolved_at"] = _now()
+                        fut = self._approval_waiters.pop(str(approval.get("id") or ""), None)
+                        if fut is not None and not fut.done():
+                            fut.set_result("cancelled")
+                worker_task = self._worker_tasks.pop(rid, None)
+                if worker_task is not None and not worker_task.done():
+                    worker_task.cancel()
+                self._append_message(task, "system", f"worker @{worker_name} 已停止。")
+                self._append_history(task, "user", f"（老板停止了正在干活的 worker @{worker_name}。）")
+            remaining = any(r.get("status") == "working" for r in runs)
+            task["status"] = "working" if remaining else "idle"
             self._touch(task)
             self._save()
             self._notify()
@@ -1236,6 +1476,26 @@ class SupervisorEngine:
             if fut is not None and not fut.done():
                 fut.set_result(outcome)
             self._touch(task)
+            self._save()
+            self._notify()
+            return self.snapshot()
+
+    async def update_role_parallel(self, role_id: str, max_parallel: Any) -> dict[str, Any]:
+        self._require_not_demo()
+        try:
+            limit = int(max_parallel)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("并行度上限必须是整数") from exc
+        if limit < 1 or limit > MAX_ROLE_MAX_PARALLEL:
+            raise ValueError(f"并行度上限需在 1-{MAX_ROLE_MAX_PARALLEL} 之间")
+        async with self._lock:
+            role = self._find_role(role_id)
+            if role is None:
+                role = next((r for r in (self.state.get("roles") or []) if str(r.get("id") or "") == role_id), None)
+            if role is None:
+                raise ValueError("找不到这个角色")
+            role["max_parallel"] = limit
+            role["updated_at"] = _now()
             self._save()
             self._notify()
             return self.snapshot()
@@ -1271,17 +1531,34 @@ class SupervisorEngine:
             return self.snapshot()
 
     # ---- worker execution --------------------------------------------
-    def _worker_system_prompt(self, task: dict[str, Any], card: dict[str, Any], info: WorktreeInfo | None) -> str:
+    def _worker_system_prompt(
+        self,
+        task: dict[str, Any],
+        info: WorktreeInfo | None,
+        role: dict[str, Any] | None = None,
+        worker_name: str = "",
+    ) -> str:
+        del task
         settings = self._settings_payload()
         where = str(self.root) if self.root is not None else "（演示模式）"
         if info is not None:
             where = f"独立工作区 {info.rel_path}（分支 {info.branch}）"
-        parts = [
-            WORKER_SYSTEM_PROMPT.strip(),
-            "## 老板偏好（汇报时遵守）\n" + (settings["boss_preferences"] or DEFAULT_BOSS_PREFERENCES),
-            "## 已批准方案\n" + _card_text(card),
-            "## 工作目录\n" + where,
-        ]
+        parts = [WORKER_SYSTEM_PROMPT.strip()]
+        identity = "## 你的身份\n你是 worker 实例 @" + (worker_name or "worker")
+        if role:
+            identity += f"，角色：{role.get('name')}（id: {role.get('id')}）"
+        parts.append(identity)
+        if role:
+            lines = [f"角色：{role.get('name')}（id: {role.get('id')}）"]
+            if role.get("summary"):
+                lines.append("简介：" + str(role["summary"]))
+            if role.get("instructions"):
+                lines.append("角色设定与工作方式：\n" + str(role["instructions"]))
+            parts.append("## 你的角色\n" + "\n".join(lines))
+        prefs = str(settings.get("boss_preferences") or "").strip()
+        if prefs:
+            parts.append("## 老板偏好\n" + prefs)
+        parts.append("## 工作目录\n" + where)
         return "\n\n".join(parts)
 
     @staticmethod
@@ -1371,6 +1648,7 @@ class SupervisorEngine:
                 errors="replace",
                 timeout=20,
                 check=False,
+                **hidden_process_kwargs(),
             )
         except (OSError, subprocess.SubprocessError):
             return []
@@ -1388,7 +1666,14 @@ class SupervisorEngine:
                 files.append(path)
         return files
 
-    async def _run_worker(self, task_id: str, run_id: str, brief: str, card: dict[str, Any]) -> None:
+    async def _run_worker(
+        self,
+        task_id: str,
+        run_id: str,
+        brief: str,
+        role: dict[str, Any] | None = None,
+        worker_name: str = "",
+    ) -> None:
         info: WorktreeInfo | None = None
         tool_root = self.root or Path.cwd()
         touched: set[str] = set()
@@ -1403,7 +1688,7 @@ class SupervisorEngine:
             if model is None:
                 raise RuntimeError("还没有配置worker 模型")
             messages: list[dict[str, Any]] = [
-                {"role": "system", "content": self._worker_system_prompt(self._task(task_id), card, info)},
+                {"role": "system", "content": self._worker_system_prompt(self._task(task_id), info, role, worker_name)},
                 {"role": "user", "content": "工单：\n" + brief + "\n\n完成后必须调用 report_work 汇报。"},
             ]
             tools = self._worker_tool_specs()
@@ -1515,12 +1800,15 @@ class SupervisorEngine:
                 run["branch"] = branch
                 run["worktree"] = rel
                 run["waiting_approval"] = None
+                remaining = any(r.get("status") == "working" for r in task.get("worker_runs", []))
+                task["status"] = "working" if remaining else "idle"
                 self._append_history(task, "user", self._worker_report_text(run))
+                self._pending_report_notes.setdefault(task_id, []).append(f"@{run.get('name') or 'worker'} 完成")
                 self._touch(task)
                 self._save()
                 self._notify()
                 if not self._closed:
-                    await self._run_supervisor_turn_locked(task_id, "worker_done")
+                    self._schedule_report_turn(task_id)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -1538,20 +1826,26 @@ class SupervisorEngine:
                     "verification": "",
                     "risks": "",
                 }
+                remaining = any(r.get("status") == "working" for r in task.get("worker_runs", []))
+                task["status"] = "working" if remaining else "idle"
                 self._append_history(task, "user", self._worker_report_text(run))
+                self._pending_report_notes.setdefault(task_id, []).append(f"@{run.get('name') or 'worker'} 失败")
                 self._touch(task)
                 self._save()
                 self._notify()
                 if not self._closed:
-                    await self._run_supervisor_turn_locked(task_id, "worker_done")
+                    self._schedule_report_turn(task_id)
         finally:
             self._worker_tasks.pop(run_id, None)
 
     @staticmethod
     def _worker_report_text(run: dict[str, Any]) -> str:
         report = run.get("report") or {}
+        role_name = str(run.get("role_name") or "")
+        worker_label = "@" + str(run.get("name") or "worker") + (f"（{role_name}）" if role_name else "")
         lines = [
-            "【worker 汇报】",
+            "【worker 的内部回报（不是老板说的话，仅供你向老板说明情况）】",
+            "worker：" + worker_label,
             "工单：" + str(run.get("task") or ""),
             "状态：" + str(run.get("status") or ""),
         ]
@@ -1575,9 +1869,14 @@ class SupervisorEngine:
         for task in pending:
             task.cancel()
         self._worker_tasks.clear()
+        schedulers = [task for task in self._report_schedulers.values() if not task.done()]
+        for task in schedulers:
+            task.cancel()
+        self._report_schedulers.clear()
+        self._pending_report_notes.clear()
         for approval_id, fut in list(self._approval_waiters.items()):
             if not fut.done():
                 fut.cancel()
             self._approval_waiters.pop(approval_id, None)
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+        if pending or schedulers:
+            await asyncio.gather(*pending, *schedulers, return_exceptions=True)

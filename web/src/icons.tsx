@@ -15,12 +15,16 @@ export type IconName =
   | "folder"
   | "code"
   | "edit"
+  | "archive"
   | "trash"
   | "refresh"
   | "alert"
   | "stop"
   | "key"
-  | "shield";
+  | "shield"
+  | "mic"
+  | "waveform"
+  | "users";
 
 const NODES: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -69,6 +73,12 @@ const NODES: Record<IconName, ReactNode> = {
       <path d="M13.5 6.5l4 4" />
     </>
   ),
+  archive: (
+    <>
+      <rect x="3" y="4" width="18" height="4" rx="1" />
+      <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4" />
+    </>
+  ),
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />,
   refresh: <path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" />,
   alert: (
@@ -85,6 +95,20 @@ const NODES: Record<IconName, ReactNode> = {
     </>
   ),
   shield: <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />,
+  mic: (
+    <>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
+    </>
+  ),
+  waveform: <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />,
+  users: (
+    <>
+      <circle cx="9" cy="8" r="3" />
+      <path d="M3 20c0-3 2.5-5 6-5s6 2 6 5" />
+      <path d="M16 5.5a3 3 0 0 1 0 5.8M17 15c2.5.5 4 2.3 4 5" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 14 }: { name: IconName; size?: number }) {

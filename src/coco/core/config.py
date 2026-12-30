@@ -242,6 +242,15 @@ class AuxiliaryModelPref(BaseModel):
         return value.strip() or "automatic"
 
 
+class SpeechConfig(BaseModel):
+    """Global speech-to-text model choice (reuses a configured provider's route/key)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = ""
+    model: str = ""
+
+
 class ModelsConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -249,6 +258,7 @@ class ModelsConfig(BaseModel):
     default_model: str | None = None
     default_provider: str | None = None
     auxiliary: dict[str, AuxiliaryModelPref] = Field(default_factory=dict)
+    speech: SpeechConfig = Field(default_factory=SpeechConfig)
     revision: int = 0
 
     def find_model(self, model_id: str | None) -> ModelInfo | None:

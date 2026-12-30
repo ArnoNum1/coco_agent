@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from coco import DISPLAY_NAME, __version__
+from coco.core.winproc import hidden_process_kwargs
 from coco.workspace import init_workspace
 
 APP_NAME = "coco_agent"  # health-probe protocol identifier; kept stable across upgrades
@@ -221,6 +222,7 @@ def _open_edge_app_window(url: str, workspace: Path) -> bool:
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            **hidden_process_kwargs(),
         )
         log_line(workspace, "已使用 Edge 应用窗口打开")
         proc.wait()

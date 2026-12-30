@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,6 +39,7 @@ class LLMError(RuntimeError):
 class LLMReply:
     content: str = ""
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    reasoning: str = ""
 
 
 @dataclass(frozen=True)
@@ -152,6 +154,24 @@ def _content_text(content: Any) -> str:
     return str(content or "")
 
 
+def _reasoning_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for key in ("content", "text", "reasoning"):
+            if isinstance(value.get(key), str):
+                return value[key]
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "".join(parts)
+    return ""
+
+
 def _error_for_status(resp: Any, text: str) -> LLMError:
     status = int(getattr(resp, "status_code", 0) or 0)
     detail = (text or "").strip()[:300]
@@ -223,8 +243,160 @@ async def _call_openai_completions(
         raise LLMError("模型没有返回 choices", code="EMPTY_RESPONSE")
     message = choices[0].get("message") or {}
     content = _content_text(message.get("content"))
+    reasoning = _reasoning_text(message.get("reasoning_content")) or _reasoning_text(message.get("reasoning"))
     calls = _parse_tool_calls(message.get("tool_calls") or [])
-    return LLMReply(content=content, tool_calls=calls)
+    return LLMReply(content=content, tool_calls=calls, reasoning=reasoning)
+
+
+async def _call_openai_completions_streaming(
+    prepared: PreparedCall,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None,
+    on_delta: Callable[[str, str], None],
+) -> LLMReply:
+    model = prepared.model
+    controls = prepared.controls
+    base = model.provider.base_url.rstrip("/")
+    if not base:
+        raise LLMError("模型服务商还没有填写 Base URL", code="INVALID_CONFIG")
+    url = base + "/chat/completions"
+    headers = _headers(model)
+    body: dict[str, Any] = {
+        "model": model.model.id,
+        "messages": messages,
+        "temperature": controls.temperature,
+        "stream": True,
+    }
+    if controls.max_output_tokens is not None:
+        body["max_tokens"] = controls.max_output_tokens
+    if prepared.reasoning_value:
+        body["reasoning_effort"] = prepared.reasoning_value
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = "auto"
+
+    def emit(kind: str, text: str) -> None:
+        if not text:
+            return
+        try:
+            on_delta(kind, text)
+        except Exception:  # noqa: BLE001
+            pass
+
+    content_parts: list[str] = []
+    reasoning_parts: list[str] = []
+    tool_acc: dict[int, dict[str, str]] = {}
+    raw_lines: list[str] = []
+    saw_data = False
+    try:
+        async with httpx.AsyncClient(timeout=controls.timeout) as client:
+            async with client.stream("POST", url, headers=headers, json=body) as resp:
+                if resp.status_code >= 400:
+                    raw = await resp.aread()
+                    raise _error_for_status(resp, raw.decode("utf-8", errors="replace"))
+                async for line in resp.aiter_lines():
+                    if line is None:
+                        continue
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    if not stripped.startswith("data:"):
+                        if not stripped.startswith(":"):
+                            raw_lines.append(stripped)
+                        continue
+                    saw_data = True
+                    payload = stripped[5:].strip()
+                    if not payload:
+                        continue
+                    if payload == "[DONE]":
+                        break
+                    try:
+                        data = json.loads(payload)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if not isinstance(data, dict):
+                        continue
+                    if data.get("error"):
+                        err = data.get("error")
+                        message = err.get("message") if isinstance(err, dict) else str(err)
+                        raise LLMError(f"模型返回错误：{message}", code="STREAM_ERROR")
+                    choices = data.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    if not isinstance(delta, dict):
+                        continue
+                    reasoning = _reasoning_text(delta.get("reasoning_content")) or _reasoning_text(delta.get("reasoning"))
+                    if reasoning:
+                        reasoning_parts.append(reasoning)
+                        emit("reasoning", reasoning)
+                    content = _content_text(delta.get("content"))
+                    if content:
+                        content_parts.append(content)
+                        emit("content", content)
+                    for call in delta.get("tool_calls") or []:
+                        if not isinstance(call, dict):
+                            continue
+                        idx = call.get("index", 0)
+                        if not isinstance(idx, int):
+                            idx = 0
+                        acc = tool_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                        if call.get("id"):
+                            acc["id"] = str(call["id"])
+                        fn = call.get("function") or {}
+                        if isinstance(fn, dict):
+                            if fn.get("name"):
+                                acc["name"] += str(fn["name"])
+                            raw_args = fn.get("arguments")
+                            if isinstance(raw_args, str):
+                                acc["arguments"] += raw_args
+                            elif isinstance(raw_args, dict):
+                                acc["arguments"] += json.dumps(raw_args, ensure_ascii=False)
+    except LLMError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _transport_error(exc) from exc
+
+    if not saw_data and raw_lines:
+        try:
+            data = json.loads("\n".join(raw_lines))
+        except Exception as exc:  # noqa: BLE001
+            raise LLMError("模型返回不是合法流式数据", code="INVALID_RESPONSE") from exc
+        if isinstance(data, dict) and data.get("error"):
+            err = data.get("error")
+            message = err.get("message") if isinstance(err, dict) else str(err)
+            raise LLMError(f"模型返回错误：{message}", code="STREAM_ERROR")
+        choices = data.get("choices") if isinstance(data, dict) else None
+        if not choices:
+            raise LLMError("模型没有返回 choices", code="EMPTY_RESPONSE")
+        message = choices[0].get("message") or {}
+        content = _content_text(message.get("content"))
+        reasoning = _reasoning_text(message.get("reasoning_content")) or _reasoning_text(message.get("reasoning"))
+        if reasoning:
+            emit("reasoning", reasoning)
+        if content:
+            emit("content", content)
+        return LLMReply(
+            content=content,
+            tool_calls=_parse_tool_calls(message.get("tool_calls") or []),
+            reasoning=reasoning,
+        )
+
+    raw_calls: list[dict[str, Any]] = []
+    for idx in sorted(tool_acc):
+        acc = tool_acc[idx]
+        raw_calls.append(
+            {
+                "id": acc["id"] or f"call_{idx}",
+                "function": {"name": acc["name"], "arguments": acc["arguments"] or "{}"},
+            }
+        )
+    content = "".join(content_parts)
+    reasoning = "".join(reasoning_parts)
+    calls = _parse_tool_calls(raw_calls)
+    if not content and not calls and not reasoning:
+        raise LLMError("模型没有返回内容", code="EMPTY_RESPONSE")
+    return LLMReply(content=content, tool_calls=calls, reasoning=reasoning)
 
 
 def _responses_input(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
@@ -606,6 +778,7 @@ async def chat(
     max_output_tokens: int | None = None,
     reasoning_effort: str | None = None,
     controls: CallControls | None = None,
+    on_delta: Callable[[str, str], None] | None = None,
 ) -> LLMReply:
     """Perform one provider attempt using the route's protocol adapter."""
     prepared = prepare_call(
@@ -617,6 +790,8 @@ async def chat(
         controls=controls,
     )
     protocol = normalize_protocol(model.provider.protocol)
+    if protocol is Protocol.openai_completions and on_delta is not None:
+        return await _call_openai_completions_streaming(prepared, messages, tools, on_delta)
     if protocol is Protocol.openai_responses:
         return await _call_openai_responses(prepared, messages, tools)
     if protocol is Protocol.anthropic_messages:

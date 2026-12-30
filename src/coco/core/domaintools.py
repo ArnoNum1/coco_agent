@@ -5,13 +5,17 @@ Side-effect tools (write / edit / run_tests) are gated by the role card permissi
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from coco.core.winproc import hidden_process_kwargs
 
 SKIP_DIRS = {
     ".git",
@@ -121,6 +125,7 @@ def _git(root: Path, argv: list[str], timeout: float = 20.0) -> str:
             errors="replace",
             timeout=timeout,
             check=False,
+            **hidden_process_kwargs(),
         )
     except Exception as exc:  # noqa: BLE001
         return f"git 执行失败：{exc}"
@@ -140,11 +145,31 @@ def _git_log(root: Path, args: dict[str, Any]) -> str:
     return _git(root, ["log", "--oneline", "-n", str(n)])
 
 
+def _pytest_command() -> list[str] | None:
+    if not getattr(sys, "frozen", False):
+        return [sys.executable, "-m", "pytest", "-q"]
+    env = os.environ.get("COCO_PYTHON", "").strip()
+    if env:
+        return [env, "-m", "pytest", "-q"]
+    for name in ("python", "python3"):
+        found = shutil.which(name)
+        if found:
+            return [found, "-m", "pytest", "-q"]
+    if sys.platform.startswith("win"):
+        launcher = shutil.which("py")
+        if launcher:
+            return [launcher, "-3", "-m", "pytest", "-q"]
+    return None
+
+
 def _run_tests(root: Path, args: dict[str, Any]) -> str:
     del args
+    command = _pytest_command()
+    if command is None:
+        return "当前桌面 exe 找不到可用的 Python 解释器，无法运行 pytest；请安装 Python 或设置 COCO_PYTHON。"
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q"],
+            command,
             cwd=root,
             capture_output=True,
             text=True,
@@ -152,6 +177,7 @@ def _run_tests(root: Path, args: dict[str, Any]) -> str:
             errors="replace",
             timeout=90,
             check=False,
+            **hidden_process_kwargs(),
         )
     except subprocess.TimeoutExpired:
         return "run_tests 超时（90s）"

@@ -41,6 +41,20 @@ export const supApi = {
   deleteWorkspace: (workspaceId: string) =>
     request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId), { method: "DELETE" }),
   scanWorkspaces: () => request<SupState>("/api/workspaces/scan", { method: "POST" }),
+  renameConversation: (workspaceId: string, taskId: string, title: string) =>
+    request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId) + "/conversations/" + encodeURIComponent(taskId), {
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({ title }),
+    }),
+  archiveConversation: (workspaceId: string, taskId: string) =>
+    request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId) + "/conversations/" + encodeURIComponent(taskId) + "/archive", {
+      method: "POST",
+    }),
+  deleteConversation: (workspaceId: string, taskId: string) =>
+    request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId) + "/conversations/" + encodeURIComponent(taskId), {
+      method: "DELETE",
+    }),
   openWorkspace: (workspaceId: string, taskId?: string) =>
     request<SupState>("/api/workspaces/" + encodeURIComponent(workspaceId) + "/open", {
       method: "POST",
@@ -54,29 +68,17 @@ export const supApi = {
       headers: jsonHeaders,
       body: JSON.stringify({ text, task_id: taskId }),
     }),
-  approve: (taskId: string) =>
-    request<SupState>("/api/supervisor/approve", {
-      method: "POST",
-      headers: jsonHeaders,
-      body: JSON.stringify({ task_id: taskId }),
-    }),
-  feedback: (text: string, taskId: string, kind: "revise" | "rework") =>
-    request<SupState>("/api/supervisor/feedback", {
-      method: "POST",
-      headers: jsonHeaders,
-      body: JSON.stringify({ text, task_id: taskId, kind }),
-    }),
-  accept: (taskId: string) =>
-    request<SupState>("/api/supervisor/accept", {
-      method: "POST",
-      headers: jsonHeaders,
-      body: JSON.stringify({ task_id: taskId }),
-    }),
-  stop: (taskId: string) =>
+  stop: (taskId: string, runId?: string) =>
     request<SupState>("/api/supervisor/stop", {
       method: "POST",
       headers: jsonHeaders,
-      body: JSON.stringify({ task_id: taskId }),
+      body: JSON.stringify(runId ? { task_id: taskId, run_id: runId } : { task_id: taskId }),
+    }),
+  setRoleParallel: (roleId: string, maxParallel: number) =>
+    request<SupState>("/api/supervisor/roles/" + encodeURIComponent(roleId), {
+      method: "PATCH",
+      headers: jsonHeaders,
+      body: JSON.stringify({ max_parallel: maxParallel }),
     }),
   approval: (taskId: string, approvalId: string, decision: "approved" | "rejected") =>
     request<SupState>("/api/supervisor/approval", {
