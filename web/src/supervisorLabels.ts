@@ -27,6 +27,8 @@ export function toolLabel(name: string): string {
       return "改文件";
     case "run_tests":
       return "跑测试";
+    case "run_build":
+      return "运行构建";
     case "report_work":
       return "汇报结果";
     case "system":

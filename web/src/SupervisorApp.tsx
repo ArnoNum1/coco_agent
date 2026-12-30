@@ -35,6 +35,8 @@ function WorkerCard({
 }) {
   const latest = worker.steps.length > 0 ? worker.steps[worker.steps.length - 1] : null;
   const working = worker.status === "working";
+  const attention = worker.status === "failed" || worker.status === "limit";
+  const activity = (worker.activity || "").trim();
   const handle = worker.name ? "@" + worker.name : "worker";
   const title =
     worker.status === "working"
@@ -43,12 +45,14 @@ function WorkerCard({
         ? handle + " 已停止"
         : worker.status === "failed"
           ? handle + " 执行失败"
-          : handle + " 已经干完了";
+          : worker.status === "limit"
+            ? handle + " 达到步数上限"
+            : handle + " 已经干完了";
   return (
     <div className={"sup-worker-card " + worker.status} data-worker-name={worker.name || ""}>
       <div className="sup-worker-head">
         <div className="sup-worker-title">
-          {working ? <span className="spin" /> : <Icon name={worker.status === "failed" ? "alert" : "check"} size={13} />}
+          {working ? <span className="spin" /> : <Icon name={attention ? "alert" : "check"} size={13} />}
           <span>{title}</span>
           {worker.role_name ? <span className="sup-worker-role">{worker.role_name}</span> : null}
           {working ? <span className="sup-worker-count">第 {worker.steps.length} 步</span> : null}
@@ -66,7 +70,9 @@ function WorkerCard({
       </div>
       {working ? (
         <div className="sup-worker-line">
-          {latest ? (
+          {activity ? (
+            <>{activity}</>
+          ) : latest ? (
             <>
               最近动作：{toolLabel(latest.tool)} {latest.args ? "· " + latest.args : ""}
             </>
@@ -76,6 +82,9 @@ function WorkerCard({
         </div>
       ) : null}
       {worker.status === "failed" ? <div className="sup-worker-line danger">出错了：{worker.error || "未知错误"}</div> : null}
+      {worker.status === "limit" ? (
+        <div className="sup-worker-line danger">{worker.error || "达到步数上限，工作可能没做完"}</div>
+      ) : null}
     </div>
   );
 }
@@ -828,8 +837,12 @@ export default function SupervisorApp() {
     );
   }
 
-  const activeWorkerCards = workers.filter((w) => w.status === "working" || w.status === "failed");
-  const finishedWorkers = workers.filter((w) => w.status !== "working" && w.status !== "failed");
+  const activeWorkerCards = workers.filter(
+    (w) => w.status === "working" || w.status === "failed" || w.status === "limit",
+  );
+  const finishedWorkers = workers.filter(
+    (w) => w.status !== "working" && w.status !== "failed" && w.status !== "limit",
+  );
   const pendingApprovals = task?.pending_approvals ?? (task?.pending_approval ? [task.pending_approval] : []);
   const detailsWorker = detailsWorkerId ? workers.find((w) => w.id === detailsWorkerId) ?? null : null;
   const placeholder = demo

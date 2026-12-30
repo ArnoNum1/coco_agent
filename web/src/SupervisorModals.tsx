@@ -16,6 +16,8 @@ function workerStatusLabel(status: string): string {
       return "执行失败";
     case "stopped":
       return "已停止";
+    case "limit":
+      return "达到步数上限";
     default:
       return status;
   }
@@ -73,7 +75,7 @@ export function WorkerDetailsModal({ worker, onClose }: { worker: SupWorker; onC
           ) : null}
           {worker.error ? (
             <div className="sup-detail-block">
-              <div className="sup-detail-label">错误信息</div>
+              <div className="sup-detail-label">{worker.status === "limit" ? "停止原因" : "错误信息"}</div>
               <div className="sup-detail-text danger">{worker.error}</div>
             </div>
           ) : null}

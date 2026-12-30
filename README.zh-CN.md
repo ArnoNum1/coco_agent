@@ -133,7 +133,7 @@ uv run python scripts/build_exe.py
 
 ## 项目状态与已知限制
 
-- **当前版本**：v0.6.0；**最新 GitHub Release** [v0.6.0](https://github.com/ArnoNum1/coco_agent/releases/tag/v0.6.0)。
+- **当前版本**：v0.6.1；**最新 GitHub Release** [v0.6.1](https://github.com/ArnoNum1/coco_agent/releases/tag/v0.6.1)。
 - **纯提示词约束**：等老板同意再开工依赖提示词，模型偶尔可能理解错；harness 不再强制批准闸门，也没有对齐卡/结果卡工具与界面。旧卡片加载时自动转历史消息。
 - **黑窗口处理**：Windows 下的 git/pytest 子进程统一加 `CREATE_NO_WINDOW`；桌面 exe 内 `run_tests` 通过 `COCO_PYTHON`、`python`/`python3` 或 `py -3` 找真实 Python，找不到时返回明确提示。
 - **并行 worker**：同一角色可同时开多个实例，受角色并行度上限约束（默认 2，最高 8）；每个 worker 独立 worktree/分支，不会自动合并同一文件的并发改动，需要 CoCo 在汇报里说明或人工合并。

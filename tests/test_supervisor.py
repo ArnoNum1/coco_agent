@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -12,8 +14,8 @@ from fastapi.testclient import TestClient
 
 from coco.appconfig import ModelRegistry
 from coco.core import supervisor as sup_mod
-from coco.core.config import ModelInfo, ProviderConfig
-from coco.core.llm import LLMReply
+from coco.core.config import ModelInfo, ProviderConfig, RetryPolicy
+from coco.core.llm import LLMError, LLMReply
 from coco.core.store import WorkspaceStore
 from coco.core.supervisor import SupervisorEngine
 from coco.server.app import create_app
@@ -21,7 +23,7 @@ from coco.server.runtime import Runtime
 from coco.workspace import init_workspace
 
 
-def _models(tmp_path: Path) -> ModelRegistry:
+def _models(tmp_path: Path, retry_policy: RetryPolicy | None = None) -> ModelRegistry:
     reg = ModelRegistry(tmp_path / "coco-home")
     reg.upsert_provider(
         ProviderConfig(
@@ -29,6 +31,7 @@ def _models(tmp_path: Path) -> ModelRegistry:
             name="Fake",
             protocol="openai-completions",
             base_url="http://127.0.0.1:9/v1",
+            retry_policy=retry_policy or RetryPolicy(),
             models=[
                 ModelInfo(
                     id="m1",
@@ -52,6 +55,30 @@ def _workspace(tmp_path: Path) -> Path:
     proj = tmp_path / "proj"
     proj.mkdir()
     init_workspace(proj, name="Test Project")
+    return proj
+
+
+def _run_git(cwd: Path, *args: str) -> None:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def _git_workspace(tmp_path: Path) -> Path:
+    proj = _workspace(tmp_path)
+    _run_git(proj, "init", "-q")
+    _run_git(proj, "config", "user.email", "test@example.com")
+    _run_git(proj, "config", "user.name", "Tester")
+    (proj / "README.md").write_text("seed\n", encoding="utf-8")
+    _run_git(proj, "add", "README.md")
+    _run_git(proj, "commit", "-q", "-m", "init")
     return proj
 
 
@@ -146,6 +173,9 @@ def test_pure_chat_reply_and_worker_cycle_without_hard_gate(tmp_path: Path, monk
     assert "submit_alignment_card" not in prompt
     assert "submit_result_card" not in prompt
     assert "按这个做" not in prompt
+    assert "不要频繁刷长进度" in prompt
+    assert "等老板回复" in prompt
+    assert "不要自己替老板选" in prompt
 
     async def scenario() -> None:
         engine = SupervisorEngine(proj, models)
@@ -180,6 +210,11 @@ def test_pure_chat_reply_and_worker_cycle_without_hard_gate(tmp_path: Path, monk
         assert "只对 CoCo 负责" in worker_system
         assert "已批准方案" not in worker_system
         assert "按这个做" not in worker_system
+        assert "run_build" in worker_system
+        assert "假 pytest.py" in worker_system
+        assert "达到步数上限" in worker_system
+        assert "run_tests" in fake.worker_calls[0]["tools"]
+        assert "run_build" in fake.worker_calls[0]["tools"]
 
         snap3 = await engine.submit_boss_message("创建一个开发者")
         assert snap3["roles"][0]["name"] == "开发者"
@@ -1043,7 +1078,7 @@ def test_conversation_rename_archive_delete_and_member_prompt(tmp_path: Path, mo
 
 
 def test_parallel_workers_same_role_and_merged_report_turn(tmp_path: Path, monkeypatch) -> None:
-    proj = _workspace(tmp_path)
+    proj = _git_workspace(tmp_path)
     models = _models(tmp_path)
     state = {
         "settings": sup_mod._default_settings(),
@@ -1146,7 +1181,7 @@ def test_parallel_workers_same_role_and_merged_report_turn(tmp_path: Path, monke
 
 
 def test_role_parallel_limit_auto_names_duplicate_and_stop_single(tmp_path: Path, monkeypatch) -> None:
-    proj = _workspace(tmp_path)
+    proj = _git_workspace(tmp_path)
     models = _models(tmp_path)
     release = asyncio.Event()
 
@@ -1263,3 +1298,295 @@ def test_role_parallel_api_and_validation(tmp_path: Path, monkeypatch) -> None:
         assert client.patch("/api/supervisor/roles/dev", json={"max_parallel": 0}).status_code == 400
         assert client.patch("/api/supervisor/roles/dev", json={"max_parallel": 9}).status_code == 400
         assert client.patch("/api/supervisor/roles/missing", json={"max_parallel": 2}).status_code == 400
+
+
+def test_worker_retries_timeout_and_shows_waiting_activity(tmp_path: Path, monkeypatch) -> None:
+    proj = _workspace(tmp_path)
+    policy = RetryPolicy(max_retries=2, initial_delay_ms=0, max_delay_ms=0, jitter_ratio=0.0)
+    models = _models(tmp_path, retry_policy=policy)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    worker_calls: list[int] = []
+
+    async def fake_chat(model: Any, messages: list[dict[str, Any]], tools: Any = None, **kwargs: Any) -> LLMReply:
+        del model, tools, kwargs
+        system = str(messages[0].get("content") or "")
+        if "你是 worker" in system:
+            worker_calls.append(1)
+            if len(worker_calls) == 1:
+                entered.set()
+                await release.wait()
+                raise LLMError("请求模型超时（90 秒无响应）", code="TIMEOUT")
+            return _call("report_work", {"summary": "重试后完成", "verification": "ok", "risks": "无"}, call_id="r1")
+        if messages[-1].get("role") == "tool":
+            return LLMReply(content="已派工。")
+        if "【worker 的内部回报" in _last_user(messages):
+            return LLMReply(content="它重试后完成了。")
+        return _call("dispatch_worker", {"task": "做点事"})
+
+    monkeypatch.setattr(sup_mod, "chat", fake_chat)
+
+    async def scenario() -> None:
+        engine = SupervisorEngine(proj, models)
+        await engine.submit_boss_message("开工")
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        await _wait_for(
+            lambda: (engine.snapshot()["task"]["worker"] or {}).get("activity") == "等待模型响应…"
+        )
+        release.set()
+        await _wait_for(
+            lambda: any("它重试后完成了" in str(m.get("text") or "") for m in engine.snapshot()["task"]["messages"])
+        )
+        view = engine.snapshot()["task"]
+        assert len(worker_calls) == 2
+        assert view["workers"][0]["status"] == "done"
+        assert view["workers"][0]["activity"] == ""
+        await engine.stop()
+
+    asyncio.run(scenario())
+
+
+def test_worker_529_error_is_readable_after_retries_exhausted(tmp_path: Path, monkeypatch) -> None:
+    proj = _workspace(tmp_path)
+    policy = RetryPolicy(max_retries=1, initial_delay_ms=0, max_delay_ms=0, jitter_ratio=0.0)
+    models = _models(tmp_path, retry_policy=policy)
+    attempts: list[int] = []
+
+    async def fake_chat(model: Any, messages: list[dict[str, Any]], tools: Any = None, **kwargs: Any) -> LLMReply:
+        del model, tools, kwargs
+        system = str(messages[0].get("content") or "")
+        if "你是 worker" in system:
+            attempts.append(1)
+            raise LLMError("模型服务繁忙（529）：overloaded", code="SERVER", status=529)
+        if messages[-1].get("role") == "tool":
+            return LLMReply(content="已派工。")
+        if "【worker 的内部回报" in _last_user(messages):
+            return LLMReply(content="worker 失败了。")
+        return _call("dispatch_worker", {"task": "做点事"})
+
+    monkeypatch.setattr(sup_mod, "chat", fake_chat)
+
+    async def scenario() -> None:
+        engine = SupervisorEngine(proj, models)
+        await engine.submit_boss_message("开工")
+        await _wait_for(
+            lambda: any("worker 失败了" in str(m.get("text") or "") for m in engine.snapshot()["task"]["messages"])
+        )
+        worker = engine.snapshot()["task"]["worker"]
+        assert len(attempts) == 2
+        assert worker["status"] == "failed"
+        assert "worker 调用模型失败（已尝试 2 次）" in worker["error"]
+        assert "529" in worker["error"] and "繁忙" in worker["error"]
+        assert worker["report"]["summary"].startswith("执行失败：")
+        await engine.stop()
+
+    asyncio.run(scenario())
+
+
+def test_supervisor_retries_transient_error_and_records_trace(tmp_path: Path, monkeypatch) -> None:
+    proj = _workspace(tmp_path)
+    policy = RetryPolicy(max_retries=2, initial_delay_ms=0, max_delay_ms=0, jitter_ratio=0.0)
+    models = _models(tmp_path, retry_policy=policy)
+    calls: list[int] = []
+
+    async def fake_chat(model: Any, messages: list[dict[str, Any]], tools: Any = None, **kwargs: Any) -> LLMReply:
+        del model, messages, tools, kwargs
+        calls.append(1)
+        if len(calls) == 1:
+            raise LLMError("请求模型超时（90 秒无响应）", code="TIMEOUT")
+        return LLMReply(content="重试后回复")
+
+    monkeypatch.setattr(sup_mod, "chat", fake_chat)
+
+    async def scenario() -> None:
+        engine = SupervisorEngine(proj, models)
+        snap = await engine.submit_boss_message("你好")
+        assert len(calls) == 2
+        assert snap["task"]["messages"][-1]["text"] == "重试后回复"
+        steps = snap["task"].get("thinking_steps") or []
+        assert any("重试" in str(step.get("text") or "") for step in steps)
+        await engine.stop()
+
+    asyncio.run(scenario())
+
+
+def test_non_git_workspace_blocks_parallel_dispatch(tmp_path: Path, monkeypatch) -> None:
+    proj = _workspace(tmp_path)
+    models = _models(tmp_path)
+    release = asyncio.Event()
+
+    async def fake_chat(model: Any, messages: list[dict[str, Any]], tools: Any = None, **kwargs: Any) -> LLMReply:
+        del model, tools, kwargs
+        system = str(messages[0].get("content") or "")
+        if "你是 worker" in system:
+            await release.wait()
+            return _call("report_work", {"summary": "完成了", "verification": "ok", "risks": "无"})
+        if messages[-1].get("role") == "tool":
+            return LLMReply(content="好。")
+        if "【worker 的内部回报" in _last_user(messages):
+            return LLMReply(content="完成了。")
+        return LLMReply(content="好。")
+
+    monkeypatch.setattr(sup_mod, "chat", fake_chat)
+
+    async def scenario() -> None:
+        engine = SupervisorEngine(proj, models)
+        async with engine._lock:
+            task = engine._create_task_locked("非 git")
+            r1, _ = await engine._exec_supervisor_tool_locked(task, "dispatch_worker", {"task": "A", "name": "w1"})
+            assert "已派工给 @w1" in r1
+            r2, _ = await engine._exec_supervisor_tool_locked(task, "dispatch_worker", {"task": "B", "name": "w2"})
+            assert "不是 git" in r2 and "git init" in r2
+            assert len(task["worker_runs"]) == 1
+        release.set()
+        await _wait_for(lambda: engine.snapshot()["task"]["worker"]["status"] == "done")
+        async with engine._lock:
+            task = engine._active_task()
+            assert task is not None
+            r3, _ = await engine._exec_supervisor_tool_locked(task, "dispatch_worker", {"task": "B", "name": "w2"})
+            assert "已派工给 @w2" in r3
+        await engine.stop()
+
+    asyncio.run(scenario())
+
+
+def test_worker_step_limit_forces_report_and_marks_limit(tmp_path: Path, monkeypatch) -> None:
+    proj = _workspace(tmp_path)
+    models = _models(tmp_path)
+    monkeypatch.setattr(sup_mod, "MAX_WORKER_STEPS", 3)
+    supervisor_reports: list[str] = []
+    offered_tools: list[list[str]] = []
+    call_count = 0
+
+    async def fake_chat(model: Any, messages: list[dict[str, Any]], tools: Any = None, **kwargs: Any) -> LLMReply:
+        nonlocal call_count
+        del model, kwargs
+        system = str(messages[0].get("content") or "")
+        if "你是 worker" in system:
+            call_count += 1
+            offered_tools.append([str((t.get("function") or {}).get("name") or "") for t in (tools or [])])
+            if call_count < 3:
+                return _call("read", {"path": "missing.txt"}, call_id=f"c{call_count}")
+            return _call("read", {"path": "should_not_run.txt"}, call_id="c_final")
+        if messages[-1].get("role") == "tool":
+            return LLMReply(content="好。")
+        if "【worker 的内部回报" in _last_user(messages):
+            supervisor_reports.append(_last_user(messages))
+            return LLMReply(content="它达到步数上限了。")
+        return _call("dispatch_worker", {"task": "做一个大工程"})
+
+    monkeypatch.setattr(sup_mod, "chat", fake_chat)
+
+    async def scenario() -> None:
+        engine = SupervisorEngine(proj, models)
+        await engine.submit_boss_message("开工")
+        await _wait_for(
+            lambda: any("它达到步数上限了" in str(m.get("text") or "") for m in engine.snapshot()["task"]["messages"])
+        )
+        worker = engine.snapshot()["task"]["worker"]
+        assert worker["status"] == "limit"
+        assert "达到步数上限" in worker["error"]
+        assert "达到步数上限" in worker["report"]["risks"]
+        assert offered_tools[-1] == ["report_work"]
+        assert len(worker["steps"]) == 2
+        assert not any("should_not_run" in str(step.get("args") or "") for step in worker["steps"])
+        report_text = supervisor_reports[-1]
+        assert "状态：达到步数上限" in report_text
+        assert "汇报可能不完整" in report_text
+        await engine.stop()
+
+    asyncio.run(scenario())
+
+
+def test_worker_forced_final_report_marks_limit(tmp_path: Path, monkeypatch) -> None:
+    proj = _workspace(tmp_path)
+    models = _models(tmp_path)
+    monkeypatch.setattr(sup_mod, "MAX_WORKER_STEPS", 2)
+    worker_calls = 0
+    final_tools: list[str] = []
+    final_note = ""
+
+    async def fake_chat(model: Any, messages: list[dict[str, Any]], tools: Any = None, **kwargs: Any) -> LLMReply:
+        nonlocal worker_calls, final_note
+        del model, kwargs
+        system = str(messages[0].get("content") or "")
+        if "你是 worker" in system:
+            worker_calls += 1
+            if worker_calls == 1:
+                return _call("grep", {"pattern": "x"}, call_id="c1")
+            final_tools.extend(str((t.get("function") or {}).get("name") or "") for t in (tools or []))
+            final_note = str(messages[-1].get("content") or "")
+            return _call(
+                "report_work",
+                {"summary": "做到一半", "verification": "未验证", "risks": "还没写完"},
+                call_id="r1",
+            )
+        if messages[-1].get("role") == "tool":
+            return LLMReply(content="好。")
+        if "【worker 的内部回报" in _last_user(messages):
+            return LLMReply(content="它做到一半达到上限了。")
+        return _call("dispatch_worker", {"task": "做一个大工程"})
+
+    monkeypatch.setattr(sup_mod, "chat", fake_chat)
+
+    async def scenario() -> None:
+        engine = SupervisorEngine(proj, models)
+        await engine.submit_boss_message("开工")
+        await _wait_for(
+            lambda: any("它做到一半达到上限了" in str(m.get("text") or "") for m in engine.snapshot()["task"]["messages"])
+        )
+        worker = engine.snapshot()["task"]["worker"]
+        assert final_tools == ["report_work"]
+        assert "已达到步数上限（2 步）" in final_note
+        assert worker["status"] == "limit"
+        assert worker["report"]["summary"] == "做到一半"
+        assert worker["report"]["verification"] == "未验证"
+        await engine.stop()
+
+    asyncio.run(scenario())
+
+
+def test_stop_worker_kills_running_build_process_tree(tmp_path: Path, monkeypatch) -> None:
+    proj = _workspace(tmp_path)
+    models = _models(tmp_path)
+    monkeypatch.setenv("COCO_BUILD_PYTHON", sys.executable)
+    build_script = """import subprocess, sys, time
+from pathlib import Path
+Path("started.txt").write_text("1", encoding="utf-8")
+child = "import time, pathlib; time.sleep(1.5); pathlib.Path('child_done.txt').write_text('x', encoding='utf-8')"
+subprocess.Popen([sys.executable, "-c", child])
+time.sleep(10)
+"""
+    (proj / "build.py").write_text(build_script, encoding="utf-8")
+    worker_calls = 0
+
+    async def fake_chat(model: Any, messages: list[dict[str, Any]], tools: Any = None, **kwargs: Any) -> LLMReply:
+        nonlocal worker_calls
+        del model, tools, kwargs
+        system = str(messages[0].get("content") or "")
+        if "你是 worker" in system:
+            worker_calls += 1
+            if worker_calls == 1:
+                return _call("run_build", {})
+            return _call("report_work", {"summary": "构建完成", "verification": "ok", "risks": "无"})
+        if messages[-1].get("role") == "tool":
+            return LLMReply(content="已派工。")
+        if "【worker 的内部回报" in _last_user(messages):
+            return LLMReply(content="停好了。")
+        return _call("dispatch_worker", {"task": "构建一下"})
+
+    monkeypatch.setattr(sup_mod, "chat", fake_chat)
+
+    async def scenario() -> None:
+        engine = SupervisorEngine(proj, models)
+        await engine.submit_boss_message("构建吧")
+        await _wait_for(lambda: (proj / "started.txt").exists(), timeout=8.0)
+        assert engine.snapshot()["task"]["worker"]["status"] == "working"
+        snap = await engine.stop_worker()
+        assert snap["task"]["worker"]["status"] == "stopped"
+        await asyncio.sleep(2.0)
+        assert not (proj / "child_done.txt").exists()
+        assert worker_calls == 1
+        await engine.stop()
+
+    asyncio.run(scenario())

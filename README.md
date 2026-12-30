@@ -77,7 +77,7 @@ flowchart LR
 
 ### Prompt-guided, not hard-gated
 - `dispatch_worker` is always available; the engine enforces only each role card's parallelism limit (default 2, range 1-8) plus brief/role/duplicate-name validation. Waiting for the boss's agreement is guided by the prompt.
-- Execution modes: **放手做** (default) or **每一步动手都问我** (one-shot allow/deny card before worker `write/edit/run_tests`).
+- Execution modes: **放手做** (default) or **每一步动手都问我** (one-shot allow/deny card before worker `write/edit/run_tests/run_build`).
 - Each conversation supports inline rename, archive (retains messages/history in `state.json` but hides it) and delete with confirmation; archiving or deleting the active conversation switches to the latest remaining one.
 - After a restart, interrupted workers are marked stopped and the task returns to 对话中 without injecting canned supervisor text.
 
@@ -133,11 +133,12 @@ Windows x64 only and unsigned; opens a WebView2 window (falling back to an Edge 
 
 ## Project status & known limitations
 
-- **Version**: v0.6.0; **latest GitHub Release**: [v0.6.0](https://github.com/ArnoNum1/coco_agent/releases/tag/v0.6.0).
+- **Version**: v0.6.1; **latest GitHub Release**: [v0.6.1](https://github.com/ArnoNum1/coco_agent/releases/tag/v0.6.1).
 - **Prompt-guided**: waiting for the boss's agreement relies on the prompt, so a model could occasionally misjudge it; there is no hard approval gate or card UI/tool anymore. Legacy cards are migrated to history messages on load.
-- **Windows console windows**: git/pytest child processes now use `CREATE_NO_WINDOW`; `run_tests` inside the desktop exe resolves a real Python via `COCO_PYTHON`, `python`/`python3` or `py -3` and returns a clear message if none is found.
-- **Parallel workers**: several instances of a role can run at once up to the role's parallelism limit (default 2, max 8); each worker has its own worktree/branch and concurrent edits to the same file are not auto-merged, so CoCo should call that out or a human should merge them.
-- **Focused by design**: no multi-supervisor teams; fixed worker tool set (read/write/edit/grep/git diff/git log/run tests/report), no arbitrary shell or network tools.
+- **Windows console windows & worker tools**: git/pytest/build child processes use `CREATE_NO_WINDOW`; `run_tests` probes for a Python interpreter that actually has pytest (`COCO_PYTHON`, project `.venv`, `sys.executable`, PATH `python`/`python3`, `py -3`), runs pytest through an entry that strips the workspace directory from `sys.path` so a fake `pytest.py` cannot hijack it, and falls back to `unittest` when pytest is unavailable. `run_build` runs workspace `build.py` / `build.bat` / `build.cmd` with a Python that has PyInstaller; stopping a worker or timing out kills the whole child process tree.
+- **Parallel workers**: several instances of a role can run at once up to the role's parallelism limit (default 2, max 8); each worker has its own worktree/branch. Non-git workspaces (or repos without a commit) cannot isolate parallel workers, so a second concurrent worker is refused until `git init` + a commit; concurrent edits to the same file are not auto-merged, so CoCo should call that out or a human should merge them.
+- **Retries, waiting feedback and step limits**: supervisor and worker model calls follow the provider's `retry_policy`; timeouts, HTTP 529 and transport failures produce readable messages. Workers show waiting/retry activity while a model request runs; near 40 steps they are reminded to wrap up and the final step only offers `report_work`, with unfinished workers marked 达到步数上限 instead of done.
+- **Focused by design**: no multi-supervisor teams; fixed worker tool set (read/write/edit/grep/git diff/git log/run tests/run build/report), no arbitrary shell or network tools.
 - **Single-machine local-first**: no hosted multi-tenant server, no macOS/Linux desktop build, no auth layer; UI copy is Chinese only.
 - **Names kept for compatibility**: package `coco-agent`, CLI `coco` and artifact names; the legacy v0.4 group engine/APIs remain for compatibility.
 

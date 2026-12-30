@@ -8,6 +8,7 @@ convention, not a hard engine gate. Worker details stay behind CoCo's summary.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import re
 import subprocess
@@ -20,10 +21,17 @@ from uuid import uuid4
 
 from coco import DISPLAY_NAME
 from coco.appconfig import ModelRegistry
-from coco.core.domaintools import DOMAIN_TOOLS, domain_tool_specs
-from coco.core.llm import LLMError, chat
-from coco.core.winproc import hidden_process_kwargs
-from coco.core.worktree import WorktreeInfo, create_worktree, remove_worktree, worktree_has_changes
+from coco.core.domaintools import ASYNC_DOMAIN_TOOL_RUNNERS, DOMAIN_TOOLS, domain_tool_specs
+from coco.core.llm import LLMError, chat, compute_retry_delay, effective_retry_policy, should_retry
+from coco.core.winproc import hidden_process_kwargs, run_command_async
+from coco.core.worktree import (
+    WorktreeInfo,
+    create_worktree_async,
+    has_head_commit_async,
+    is_git_workspace_async,
+    remove_worktree_async,
+    worktree_has_changes_async,
+)
 
 DEFAULT_BOSS_PREFERENCES = ""
 
@@ -45,16 +53,21 @@ _OLD_DEFAULT_BOSS_PREFERENCES = (
 SUPERVISOR_SYSTEM_PROMPT = """你是 CoCo，老板的直属助手，替老板把事情想清楚、安排 worker 去做并验收结果；你不亲自改代码。
 你向老板汇报时，像公司高管一样用大白话讲清楚，只给老板他需要拍板的事情。老板同意开工之后，才让 worker 开工。worker 是幕后的执行者，它的中间过程不用原样转给老板。
 平时像正常 agent 一样直接回答老板，不需要为了汇报而调用工具；需要了解项目时可以只读查看，需要创建角色时保存角色，需要开工时把工作派给 worker。可以用简洁的内联 SVG 动画来辅助表达。
+汇报要克制：不要频繁刷长进度，也不要复述每个 worker 的步骤。只在需要老板拍板、出现重要进展或阻塞、或一批 worker 都结束时才汇报；进度用一两句话说清，不贴日志和大段代码。
+向老板提问或给出选项后，就停下来等老板回复，不要自己替老板选，也不要在没回复时继续派工或推进需要拍板的决定。等待期间即使收到 worker 回报，也只简短转达事实。
+worker 失败或超时后，先看错误原因，不要不告诉老板就反复重派；说明情况和可选做法，让老板决定。
 你可以同时安排多个 worker 并行干活：不同角色可以同时开工，同一个角色也可以开多个实例，并用 @名字 区分（如 @python开发1、@python开发2）；每个角色卡有并行度上限。派工时给 worker 起个清楚的名字，worker 的回报会带名字回来，你可以把多个回报合并后再向老板汇报。"""
 
 WORKER_SYSTEM_PROMPT = """你是 worker，只对 CoCo 负责，不直接和老板对话。
 按工单和角色要求干活；只在当前工作目录内操作。
 拿不准、发现方案行不通或需要额外权限时，在 report_work 里说明，不要自己扩大范围。
 完成后必须调用 report_work 汇报：summary（做了什么）、verification（跑了什么验证、结果如何）、risks（风险或没做完的部分）。
-工作要务实：先读相关代码，再小步修改，能用测试验证就验证。"""
+工作要务实：先读相关代码，再小步修改，能用测试验证就验证。
+跑测试用 run_tests，打包/构建用 run_build（执行工作区里的构建脚本）；不要创建假 pytest.py 或同名文件来劫持命令，也不要伪造命令输出。
+接近步数上限时尽快收尾并调用 report_work。"""
 
 READ_TOOLS = ("read", "grep", "git_diff", "git_log")
-WORKER_TOOLS = ("read", "grep", "git_diff", "git_log", "write", "edit", "run_tests")
+WORKER_TOOLS = ("read", "grep", "git_diff", "git_log", "write", "edit", "run_tests", "run_build")
 DEFAULT_ROLE_MAX_PARALLEL = 2
 MAX_ROLE_MAX_PARALLEL = 8
 MAX_SUPERVISOR_STEPS = 10
@@ -220,6 +233,7 @@ def _new_run(task_brief: str) -> dict[str, Any]:
         "name": "",
         "task": task_brief,
         "status": "working",
+        "activity": "",
         "started_at": _now(),
         "finished_at": None,
         "steps": [],
@@ -372,6 +386,7 @@ def _normalize_task(raw: dict[str, Any]) -> dict[str, Any]:
             name = f"{base}-{idx}"[:30]
             counters[base] = idx
         run["name"] = name
+        run["activity"] = ""
         seen_names.add(name.lower())
     task["worker_runs"] = runs
     task["approvals"] = [a for a in (task.get("approvals") or []) if isinstance(a, dict)]
@@ -569,6 +584,8 @@ def _summarize_args(name: str, args: dict[str, Any]) -> str:
         return f"最近 {args.get('n') or 5} 条"
     if name == "run_tests":
         return ""
+    if name == "run_build":
+        return str(args.get("script") or "build.py / build.bat / build.cmd")
     if name == "report_work":
         return "提交汇报"
     if name == "dispatch_worker":
@@ -659,6 +676,7 @@ class SupervisorEngine:
                     run["status"] = "stopped"
                     run["finished_at"] = _now()
                     run["error"] = "上次运行被中断（服务重启）"
+                    run["activity"] = ""
                     changed = True
             for approval in task.get("approvals", []):
                 if approval.get("status") == "pending":
@@ -817,6 +835,7 @@ class SupervisorEngine:
             run["status"] = "stopped"
             run["finished_at"] = _now()
             run["error"] = reason
+            run["activity"] = ""
             run["waiting_approval"] = None
             worker_task = self._worker_tasks.pop(str(run.get("id") or ""), None)
             if worker_task is not None and not worker_task.done():
@@ -883,6 +902,21 @@ class SupervisorEngine:
             for r in runs
             if (rid and str(r.get("role_id") or "") == rid) or (rname and str(r.get("role_name") or "") == rname)
         ]
+
+    def _has_active_workers(self) -> bool:
+        for task in self._tasks():
+            for run in task.get("worker_runs") or []:
+                if run.get("status") == "working":
+                    return True
+        return False
+
+    async def _workspace_can_isolate(self) -> bool:
+        if self.root is None or self.demo:
+            return False
+        try:
+            return await is_git_workspace_async(self.root) and await has_head_commit_async(self.root)
+        except Exception:  # noqa: BLE001
+            return False
 
     def _schedule_report_turn(self, task_id: str) -> None:
         existing = self._report_schedulers.get(task_id)
@@ -1002,6 +1036,7 @@ class SupervisorEngine:
             "name": str(worker.get("name") or ""),
             "task": worker.get("task"),
             "status": worker.get("status"),
+            "activity": str(worker.get("activity") or ""),
             "started_at": worker.get("started_at"),
             "finished_at": worker.get("finished_at"),
             "steps": list(worker.get("steps") or [])[-60:],
@@ -1071,7 +1106,13 @@ class SupervisorEngine:
             system_parts.append("## 已创建的角色\n" + role_lines)
         runs = task.get("worker_runs") or []
         if runs:
-            status_names = {"working": "干活中", "done": "已完成", "failed": "失败", "stopped": "已停止"}
+            status_names = {
+                "working": "干活中",
+                "done": "已完成",
+                "failed": "失败",
+                "stopped": "已停止",
+                "limit": "达到步数上限",
+            }
             worker_lines = []
             for run in runs[-12:]:
                 label = "@" + str(run.get("name") or "worker")
@@ -1204,6 +1245,11 @@ class SupervisorEngine:
             if len(running_for_role) >= limit:
                 role_desc = f"角色「{role['name']}」" if role is not None else "默认 worker"
                 return f"{role_desc}并行度已满（{len(running_for_role)}/{limit}），可以等已有 worker 完成，或调整该角色并行度上限。", False
+            if self._has_active_workers() and not await self._workspace_can_isolate():
+                return (
+                    "当前工作区不是 git 仓库（或还没有提交），多个 worker 并行会共用同一个目录、互相覆盖文件；"
+                    "请等现有 worker 完成后再派，或先在工作区执行 git init 并提交一次，再开启并行。"
+                ), False
             run = _new_run(brief)
             run["name"] = worker_name
             if role is not None:
@@ -1224,6 +1270,57 @@ class SupervisorEngine:
                 "它会和其他 worker 并行干活，完成后会回报。"
             ), False
         return f"未知工具：{name}", False
+
+    @staticmethod
+    def _short_error(exc: Exception, limit: int = 80) -> str:
+        text = " ".join(str(exc).split())
+        if not text:
+            text = type(exc).__name__
+        return text if len(text) <= limit else text[:limit] + "…"
+
+    @staticmethod
+    def _attempts_suffix(exc: LLMError) -> str:
+        attempts = int(getattr(exc, "attempts", 1) or 1)
+        return f"（已尝试 {attempts} 次）" if attempts > 1 else ""
+
+    async def _chat_with_retry(
+        self,
+        model: Any,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        temperature: float = 0.2,
+        reasoning_effort: str | None = None,
+        on_delta: Callable[[str, str], None] | None = None,
+        on_retry: Callable[[int, LLMError, float], Any] | None = None,
+    ) -> Any:
+        policy = effective_retry_policy(model)
+        failures = 0
+        kwargs: dict[str, Any] = {"temperature": temperature, "reasoning_effort": reasoning_effort}
+        if on_delta is not None:
+            kwargs["on_delta"] = on_delta
+        while True:
+            try:
+                return await chat(model, messages, tools, **kwargs)
+            except asyncio.CancelledError:
+                raise
+            except LLMError as exc:
+                failures += 1
+                if not should_retry(policy, exc, failures):
+                    try:
+                        exc.attempts = failures  # type: ignore[attr-defined]
+                    except Exception:  # noqa: BLE001
+                        pass
+                    raise
+                delay = compute_retry_delay(policy, failures, retry_after=exc.retry_after)
+                if on_retry is not None:
+                    try:
+                        outcome = on_retry(failures, exc, delay)
+                        if inspect.isawaitable(outcome):
+                            await outcome
+                    except Exception:  # noqa: BLE001
+                        pass
+                await asyncio.sleep(delay)
 
     # ---- supervisor model turn ---------------------------------------
     async def _run_supervisor_turn_locked(self, task_id: str, trigger: str, extra_note: str = "") -> None:
@@ -1251,20 +1348,33 @@ class SupervisorEngine:
         try:
             for _ in range(MAX_SUPERVISOR_STEPS):
                 tools = self._supervisor_tools(task)
+
+                def on_retry(failures: int, exc: LLMError, delay: float) -> None:
+                    self._trace_reasoning = ""
+                    self._push_trace_step(
+                        "phase",
+                        f"模型请求失败（{self._short_error(exc)}），{delay:.1f} 秒后重试（第 {failures} 次）",
+                    )
+
                 try:
-                    reply = await chat(
+                    reply = await self._chat_with_retry(
                         model,
                         messages,
                         tools,
                         temperature=0.2,
                         reasoning_effort=effort,
                         on_delta=lambda kind, text: self._on_model_delta(task["id"], kind, text),
+                        on_retry=on_retry,
                     )
                 except LLMError as exc:
-                    self._append_message(task, "system", f"CoCo 调用模型失败：{exc}。可以直接再发一次，或检查模型配置。")
+                    self._append_message(
+                        task,
+                        "system",
+                        f"CoCo 调用模型失败{self._attempts_suffix(exc)}：{exc}。可以直接再发一次，或检查模型配置。",
+                    )
                     break
                 except Exception as exc:  # noqa: BLE001
-                    self._append_message(task, "system", f"CoCo 调用模型失败：{exc}")
+                    self._append_message(task, "system", f"CoCo 调用模型失败：{self._short_error(exc)}")
                     break
                 if reply.reasoning and not self._trace_reasoning:
                     self._trace_reasoning = reply.reasoning[-6000:]
@@ -1432,6 +1542,7 @@ class SupervisorEngine:
                 run["status"] = "stopped"
                 run["finished_at"] = _now()
                 run["error"] = "老板停止了 worker"
+                run["activity"] = ""
                 run["waiting_approval"] = None
                 for approval in task.get("approvals", []):
                     if approval.get("status") == "pending" and approval.get("worker_run_id") == rid:
@@ -1558,12 +1669,31 @@ class SupervisorEngine:
         prefs = str(settings.get("boss_preferences") or "").strip()
         if prefs:
             parts.append("## 老板偏好\n" + prefs)
+        parts.append(
+            "## 工具与步数上限\n"
+            "- 跑测试用 run_tests；打包/构建用 run_build（只运行工作区里的 build.py / build.bat / build.cmd）。\n"
+            "- 不要创建假 pytest.py 或其他同名文件来劫持命令。\n"
+            f"- 你最多有 {MAX_WORKER_STEPS} 步；最后一步会被要求只用 report_work 收尾，仍没完成会标记为「达到步数上限」。"
+        )
         parts.append("## 工作目录\n" + where)
         return "\n\n".join(parts)
 
     @staticmethod
     def _worker_tool_specs() -> list[dict[str, Any]]:
         return list(domain_tool_specs(list(WORKER_TOOLS))) + [REPORT_WORK_TOOL_SPEC]
+
+    async def _set_worker_activity(self, task_id: str, run_id: str, text: str) -> None:
+        async with self._lock:
+            task = self._task(task_id)
+            run = next((r for r in task.get("worker_runs", []) if r.get("id") == run_id), None)
+            if run is None or run.get("status") != "working":
+                return
+            if str(run.get("activity") or "") == text:
+                return
+            run["activity"] = text
+            self._touch(task)
+            self._save()
+            self._notify()
 
     async def _worker_step(self, task_id: str, run_id: str, tool: str, args_text: str, result_text: str) -> None:
         async with self._lock:
@@ -1637,6 +1767,20 @@ class SupervisorEngine:
         }
 
     @staticmethod
+    def _parse_status_files(output: str) -> list[str]:
+        files: list[str] = []
+        for line in (output or "").splitlines():
+            if len(line) < 4:
+                continue
+            path = line[3:].strip()
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1].strip()
+            path = path.strip('"')
+            if path:
+                files.append(path)
+        return files
+
+    @staticmethod
     def _git_status_files(root: Path) -> list[str]:
         try:
             proc = subprocess.run(
@@ -1654,17 +1798,19 @@ class SupervisorEngine:
             return []
         if proc.returncode != 0:
             return []
-        files: list[str] = []
-        for line in (proc.stdout or "").splitlines():
-            if len(line) < 4:
-                continue
-            path = line[3:].strip()
-            if " -> " in path:
-                path = path.split(" -> ", 1)[1].strip()
-            path = path.strip('"')
-            if path:
-                files.append(path)
-        return files
+        return SupervisorEngine._parse_status_files(proc.stdout or "")
+
+    @staticmethod
+    async def _git_status_files_async(root: Path) -> list[str]:
+        try:
+            code, out, _timed_out = await run_command_async(
+                root, ["git", "status", "--porcelain"], timeout_s=20
+            )
+        except Exception:  # noqa: BLE001
+            return []
+        if code != 0:
+            return []
+        return SupervisorEngine._parse_status_files(out)
 
     async def _run_worker(
         self,
@@ -1679,7 +1825,7 @@ class SupervisorEngine:
         touched: set[str] = set()
         try:
             if self.root is not None and not self.demo:
-                info, wt_error = create_worktree(self.root, "supervisor", run_id, "worker")
+                info, wt_error = await create_worktree_async(self.root, "supervisor", run_id, "worker")
                 if wt_error:
                     await self._worker_step(task_id, run_id, "system", "", "无法创建独立工作区：" + wt_error + "；改用项目根目录。")
                 if info is not None:
@@ -1694,13 +1840,66 @@ class SupervisorEngine:
             tools = self._worker_tool_specs()
             report: dict[str, Any] | None = None
             last_text = ""
+            limit_reached = False
             settings = self._settings_payload()
             effort = self._effort_for(model, settings.get("worker_reasoning_effort"))
-            for _ in range(MAX_WORKER_STEPS):
+
+            async def on_retry(failures: int, exc: LLMError, delay: float) -> None:
+                await self._set_worker_activity(
+                    task_id,
+                    run_id,
+                    f"模型请求失败（{self._short_error(exc)}），{delay:.1f} 秒后重试（第 {failures} 次）",
+                )
+
+            for step_idx in range(MAX_WORKER_STEPS):
+                final_step = step_idx == MAX_WORKER_STEPS - 1
+                await self._set_worker_activity(task_id, run_id, "等待模型响应…")
+                call_tools = tools
+                call_messages = messages
+                if final_step:
+                    call_tools = [REPORT_WORK_TOOL_SPEC]
+                    call_messages = [
+                        *messages,
+                        {
+                            "role": "user",
+                            "content": (
+                                f"已达到步数上限（{MAX_WORKER_STEPS} 步）：不能再调用其他工具，"
+                                "请立即调用 report_work 汇报目前完成的内容、验证结果和未完成的风险。"
+                            ),
+                        },
+                    ]
+                elif step_idx >= MAX_WORKER_STEPS - 4:
+                    remaining_steps = MAX_WORKER_STEPS - 1 - step_idx
+                    call_messages = [
+                        *messages,
+                        {
+                            "role": "user",
+                            "content": f"提醒：已接近步数上限（还剩 {remaining_steps} 步），请尽快收尾并调用 report_work 汇报。",
+                        },
+                    ]
                 try:
-                    reply = await chat(model, messages, tools, temperature=0.2, reasoning_effort=effort)
+                    reply = await self._chat_with_retry(
+                        model,
+                        call_messages,
+                        call_tools,
+                        temperature=0.2,
+                        reasoning_effort=effort,
+                        on_retry=on_retry,
+                    )
                 except LLMError as exc:
-                    raise RuntimeError(f"worker 调用模型失败：{exc}") from exc
+                    raise RuntimeError(f"worker 调用模型失败{self._attempts_suffix(exc)}：{exc}") from exc
+                if final_step:
+                    limit_reached = True
+                    report_call = next(
+                        (c for c in (reply.tool_calls or []) if str(c.get("name") or "") == "report_work"),
+                        None,
+                    )
+                    if report_call is not None:
+                        report = self._parse_report(report_call.get("arguments") or {}, last_text)
+                        await self._worker_step(task_id, run_id, "report_work", "提交汇报（达到步数上限）", "已收到汇报")
+                    elif reply.content:
+                        last_text = reply.content.strip()
+                    break
                 if not reply.tool_calls:
                     last_text = (reply.content or "").strip()
                     break
@@ -1745,13 +1944,29 @@ class SupervisorEngine:
                             messages.append({"role": "tool", "tool_call_id": call_id, "content": result_text})
                             await self._worker_step(task_id, run_id, name, _summarize_args(name, args), "已拒绝，未执行")
                             continue
-                    timeout_s = max(1.0, min(tool.timeout_ms, 120_000) / 1000.0)
-                    try:
-                        result_text = await asyncio.wait_for(asyncio.to_thread(tool.run, tool_root, args), timeout=timeout_s)
-                    except TimeoutError:
-                        result_text = f"工具超时（{tool.timeout_ms}ms）"
-                    except Exception as exc:  # noqa: BLE001
-                        result_text = f"工具执行失败：{exc}"
+                    runner = ASYNC_DOMAIN_TOOL_RUNNERS.get(name)
+                    if runner is not None:
+                        await self._set_worker_activity(
+                            task_id,
+                            run_id,
+                            "正在运行测试…" if name == "run_tests" else "正在运行构建…",
+                        )
+                        try:
+                            result_text = await runner(tool_root, args)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:  # noqa: BLE001
+                            result_text = f"工具执行失败：{exc}"
+                    else:
+                        timeout_s = max(1.0, min(tool.timeout_ms, 120_000) / 1000.0)
+                        try:
+                            result_text = await asyncio.wait_for(
+                                asyncio.to_thread(tool.run, tool_root, args), timeout=timeout_s
+                            )
+                        except TimeoutError:
+                            result_text = f"工具超时（{tool.timeout_ms}ms）"
+                        except Exception as exc:  # noqa: BLE001
+                            result_text = f"工具执行失败：{exc}"
                     if name in ("write", "edit"):
                         touched.add(str(args.get("path") or "").strip())
                     messages.append({"role": "tool", "tool_call_id": call_id, "content": result_text})
@@ -1759,21 +1974,29 @@ class SupervisorEngine:
                 if done_calls:
                     break
             if report is None:
-                report = {
-                    "summary": last_text or "（worker 没有提交结构化汇报）",
-                    "changed_files": [],
-                    "verification": "",
-                    "risks": "",
-                }
-            if info is not None:
-                changed = self._git_status_files(info.path)
-                keep = worktree_has_changes(info.path)
+                if limit_reached:
+                    report = {
+                        "summary": last_text or f"（达到步数上限 {MAX_WORKER_STEPS} 步，worker 未提交结构化汇报）",
+                        "changed_files": [],
+                        "verification": "",
+                        "risks": f"达到步数上限（{MAX_WORKER_STEPS} 步），工作可能没有做完，需要老板决定是否继续。",
+                    }
+                else:
+                    report = {
+                        "summary": last_text or "（worker 没有提交结构化汇报）",
+                        "changed_files": [],
+                        "verification": "",
+                        "risks": "",
+                    }
+            if info is not None and self.root is not None:
+                changed = await self._git_status_files_async(info.path)
+                keep = await worktree_has_changes_async(info.path)
                 branch = info.branch if keep else ""
                 rel = info.rel_path if keep else ""
                 if not keep:
-                    remove_worktree(self.root, info.path, info.branch)
+                    await remove_worktree_async(self.root, info.path, info.branch)
             else:
-                changed = self._git_status_files(tool_root) if self.root is not None else []
+                changed = await self._git_status_files_async(tool_root) if self.root is not None else []
                 branch = ""
                 rel = ""
             if not changed:
@@ -1793,8 +2016,10 @@ class SupervisorEngine:
                     return
                 if run.get("status") == "stopped":
                     return
-                run["status"] = "done"
+                run["status"] = "limit" if limit_reached else "done"
                 run["finished_at"] = _now()
+                run["error"] = f"达到步数上限（{MAX_WORKER_STEPS} 步），工作可能未完成" if limit_reached else ""
+                run["activity"] = ""
                 run["report"] = report
                 run["changed_files"] = changed
                 run["branch"] = branch
@@ -1803,7 +2028,8 @@ class SupervisorEngine:
                 remaining = any(r.get("status") == "working" for r in task.get("worker_runs", []))
                 task["status"] = "working" if remaining else "idle"
                 self._append_history(task, "user", self._worker_report_text(run))
-                self._pending_report_notes.setdefault(task_id, []).append(f"@{run.get('name') or 'worker'} 完成")
+                note = "达到步数上限" if limit_reached else "完成"
+                self._pending_report_notes.setdefault(task_id, []).append(f"@{run.get('name') or 'worker'} {note}")
                 self._touch(task)
                 self._save()
                 self._notify()
@@ -1820,6 +2046,7 @@ class SupervisorEngine:
                 run["status"] = "failed"
                 run["finished_at"] = _now()
                 run["error"] = str(exc)[:500]
+                run["activity"] = ""
                 run["report"] = {
                     "summary": "执行失败：" + str(exc)[:300],
                     "changed_files": [],
@@ -1843,11 +2070,19 @@ class SupervisorEngine:
         report = run.get("report") or {}
         role_name = str(run.get("role_name") or "")
         worker_label = "@" + str(run.get("name") or "worker") + (f"（{role_name}）" if role_name else "")
+        status = str(run.get("status") or "")
+        status_labels = {
+            "working": "干活中",
+            "done": "已完成",
+            "failed": "执行失败",
+            "stopped": "已停止",
+            "limit": "达到步数上限",
+        }
         lines = [
             "【worker 的内部回报（不是老板说的话，仅供你向老板说明情况）】",
             "worker：" + worker_label,
             "工单：" + str(run.get("task") or ""),
-            "状态：" + str(run.get("status") or ""),
+            "状态：" + status_labels.get(status, status),
         ]
         if run.get("error"):
             lines.append("错误：" + str(run["error"]))
@@ -1859,6 +2094,8 @@ class SupervisorEngine:
                 "改动文件：" + (", ".join(report.get("changed_files") or []) or "（无）"),
             ]
         )
+        if status == "limit":
+            lines.append("说明：该 worker 达到步数上限，汇报可能不完整，请如实向老板说明未完成的部分。")
         if run.get("branch"):
             lines.append("分支：" + str(run["branch"]))
         return "\n".join(lines)

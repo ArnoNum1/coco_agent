@@ -20,7 +20,8 @@ export interface SupWorker {
   id: string;
   name?: string;
   task: string;
-  status: "working" | "done" | "failed" | "stopped";
+  status: "working" | "done" | "failed" | "stopped" | "limit";
+  activity?: string;
   started_at: string;
   finished_at: string | null;
   steps: SupStep[];

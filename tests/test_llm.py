@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import httpx
 import pytest
 
 from coco.appconfig import ResolvedModel
@@ -209,3 +210,28 @@ def test_chat_error_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_client(monkeypatch, fake)
     with pytest.raises(LLMError, match="choices"):
         asyncio.run(chat(_model(), [{"role": "user", "content": "hi"}]))
+
+
+def test_chat_error_messages_distinguish_529_timeout_and_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeClient(response=_FakeResponse(529, text="overloaded"))
+    _patch_client(monkeypatch, fake)
+    with pytest.raises(LLMError) as err:
+        asyncio.run(chat(_model(), [{"role": "user", "content": "hi"}]))
+    assert err.value.code == "SERVER"
+    assert err.value.status == 529
+    assert "529" in str(err.value) and "繁忙" in str(err.value)
+
+    fake = _FakeClient(exc=httpx.ReadTimeout(""))
+    _patch_client(monkeypatch, fake)
+    with pytest.raises(LLMError) as err:
+        asyncio.run(chat(_model(), [{"role": "user", "content": "hi"}]))
+    assert err.value.code == "TIMEOUT"
+    assert "超时" in str(err.value)
+    assert "90" in str(err.value)
+
+    fake = _FakeClient(exc=httpx.ConnectError("connection refused"))
+    _patch_client(monkeypatch, fake)
+    with pytest.raises(LLMError) as err:
+        asyncio.run(chat(_model(), [{"role": "user", "content": "hi"}]))
+    assert err.value.code == "TRANSPORT"
+    assert "无法连接模型服务" in str(err.value)

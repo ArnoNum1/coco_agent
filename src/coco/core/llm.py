@@ -175,7 +175,10 @@ def _reasoning_text(value: Any) -> str:
 def _error_for_status(resp: Any, text: str) -> LLMError:
     status = int(getattr(resp, "status_code", 0) or 0)
     detail = (text or "").strip()[:300]
-    message = f"模型返回 {status}" + (f"：{detail}" if detail else "")
+    if status == 529:
+        message = "模型服务繁忙（529）" + (f"：{detail}" if detail else "")
+    else:
+        message = f"模型返回 {status}" + (f"：{detail}" if detail else "")
     if status == 429:
         code = "RATE_LIMIT"
     elif status in (401, 403):
@@ -198,11 +201,18 @@ def _error_for_status(resp: Any, text: str) -> LLMError:
     return LLMError(message, code=code, status=status, retry_after=retry_after)
 
 
-def _transport_error(exc: Exception) -> LLMError:
-    code = "TRANSPORT"
+def _transport_error(exc: Exception, timeout: float | None = None) -> LLMError:
     if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
-        code = "TIMEOUT"
-    return LLMError(f"请求模型失败：{exc}", code=code)
+        wait = f"（{timeout:g} 秒）" if timeout else ""
+        return LLMError(f"请求模型超时{wait}：服务器长时间没有响应", code="TIMEOUT")
+    detail = str(exc).strip() or type(exc).__name__
+    if isinstance(exc, httpx.ConnectError):
+        message = f"无法连接模型服务：{detail}"
+    elif isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)):
+        message = f"模型连接中断：{detail}"
+    else:
+        message = f"请求模型失败：{detail}"
+    return LLMError(message, code="TRANSPORT")
 
 
 async def _call_openai_completions(
@@ -231,7 +241,7 @@ async def _call_openai_completions(
         async with httpx.AsyncClient(timeout=controls.timeout) as client:
             resp = await client.post(url, headers=headers, json=body)
     except Exception as exc:  # noqa: BLE001
-        raise _transport_error(exc) from exc
+        raise _transport_error(exc, controls.timeout) from exc
     if resp.status_code >= 400:
         raise _error_for_status(resp, resp.text)
     try:
@@ -355,7 +365,7 @@ async def _call_openai_completions_streaming(
     except LLMError:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise _transport_error(exc) from exc
+        raise _transport_error(exc, controls.timeout) from exc
 
     if not saw_data and raw_lines:
         try:
@@ -476,7 +486,7 @@ async def _call_openai_responses(
         async with httpx.AsyncClient(timeout=controls.timeout) as client:
             resp = await client.post(url, headers=headers, json=body)
     except Exception as exc:  # noqa: BLE001
-        raise _transport_error(exc) from exc
+        raise _transport_error(exc, controls.timeout) from exc
     if resp.status_code >= 400:
         raise _error_for_status(resp, resp.text)
     try:
@@ -621,7 +631,7 @@ async def _call_anthropic_messages(
         async with httpx.AsyncClient(timeout=controls.timeout) as client:
             resp = await client.post(url, headers=headers, json=body)
     except Exception as exc:  # noqa: BLE001
-        raise _transport_error(exc) from exc
+        raise _transport_error(exc, controls.timeout) from exc
     if resp.status_code >= 400:
         raise _error_for_status(resp, resp.text)
     try:
@@ -738,7 +748,7 @@ async def _call_google_generative_ai(
         async with httpx.AsyncClient(timeout=controls.timeout) as client:
             resp = await client.post(url, headers=headers, json=body)
     except Exception as exc:  # noqa: BLE001
-        raise _transport_error(exc) from exc
+        raise _transport_error(exc, controls.timeout) from exc
     if resp.status_code >= 400:
         raise _error_for_status(resp, resp.text)
     try:

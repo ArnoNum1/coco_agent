@@ -106,7 +106,7 @@
 - 岗位卡汇报关系固定向 coco 汇报，尚无多级汇报层级配置。
 - 桌面 exe 仅支持 Windows x64，未做代码签名（SmartScreen/杀毒软件可能提示）；macOS/Linux 桌面包未做。
 
-## 10. 主管纯聊天版（v0.5.0 → v0.6.0）
+## 10. 主管纯聊天版（v0.5.0 → v0.6.1）
 
 > 起因：用户只想要“像老板一样管 agent”——一个用大白话汇报、只把需要拍板的事给老板、老板同意后才派活的主管；不做泛用框架。v0.4.x 的群聊/岗位卡/任务板引擎与接口保留在后端兼容旧测试，但默认 Web UI 只暴露主管流程。后续按用户要求改成**纯聊天 + 纯提示词约束**，不再用卡片和工具强制汇报。
 
@@ -114,10 +114,11 @@
 
 - 固定三角色：老板（群主）、主管（CoCo/Supervisor）、执行工人（Worker）；核心实现在 `src/coco/core/supervisor.py` 的 `SupervisorEngine`。会话状态简化为 `idle`（对话中）/ `working`（worker 干活中）/ `done`（历史已完成）。
 - **纯聊天**：CoCo 直接用普通 assistant 消息回答、讨论和汇报；不再调用 `submit_alignment_card` / `submit_result_card`，引擎不再有对齐卡/结果卡数据结构、`approve_card` 硬闸门、`_pending_action_needed` 强制提醒、`revise/rework` 卡片分支或结果卡回退。旧 API `/api/supervisor/approve|feedback|accept` 已移除。
-- **纯提示词约束与并行 worker**：`dispatch_worker` 始终出现在工具列表里；引擎只按角色卡并行度上限限制并发、校验工单/角色/实例重名，不再检查“方案是否批准”。“老板同意后才让 worker 开工”由 `SUPERVISOR_SYSTEM_PROMPT` 的核心概念约束；提示词还说明可同时安排多个 worker、同一角色可开多个 `@名字` 实例。
-- **角色卡 = 岗位，worker = 岗位实例**：每个角色有 `max_parallel`（默认 2，范围 1-8；`create_role` 与 `PATCH /api/supervisor/roles/{role_id}` / 成员详情可改）。`dispatch_worker(task, role?, name?)` 不再因已有活跃 worker 拒绝；`name` 可选，不传按 `<角色名>-N` 自动编号，任务内唯一；同角色/不同角色的多个实例可并行 working，各自拥有独立 run、worktree、审批与停止控制；`stop_worker(run_id=...)` 停单个实例，不传 `run_id` 停全部活跃实例。
-- **工具与回报**：CoCo 保留 `read / grep / git_diff / git_log / create_role / dispatch_worker`；worker 保留固定工具集与结构化 `report_work` 回报，系统提示词含 `## 你的身份`（`@名字` + 角色设定）。worker 完成/失败后的内部回报带 `worker：@name（角色）` 写入历史；`_pending_report_notes` + 每任务 0.15s 合并窗口与单 scheduler 把多个完成回报合并进一个 CoCo 回合，`_build_supervisor_messages` 注入全部 worker 实例状态与角色并行度，由 CoCo 自然汇报；不再要求 CoCo 调汇报工具生成结果卡。
-- **执行方式**：默认「放手做」，可选「每一步动手都问我」（`ask_each`）：worker 每次 `write/edit/run_tests` 前挂起审批，多个 worker 可同时挂起审批卡（带 `@名字` 与角色），`POST /api/supervisor/approval` 结算；老板可在每张进度卡按实例停止（仅追加系统行「worker @名字 已停止。」，不注入固定主管话术）。
+- **纯提示词约束与并行 worker**：`dispatch_worker` 始终出现在工具列表里；引擎按角色卡并行度上限限制并发、校验工单/角色/实例重名，不再检查“方案是否批准”。“老板同意后才让 worker 开工”由 `SUPERVISOR_SYSTEM_PROMPT` 的核心概念约束；提示词还说明可同时安排多个 worker、同一角色可开多个 `@名字` 实例，并要求 CoCo 控制进度汇报频率与长度，向老板提问后等待回复、不自行替老板决定。非 git 工作区或无提交仓库无法创建 worktree，只允许同时运行一个 worker（第二个会被拒绝并提示等待或 `git init` + 提交）。
+- **角色卡 = 岗位，worker = 岗位实例**：每个角色有 `max_parallel`（默认 2，范围 1-8；`create_role` 与 `PATCH /api/supervisor/roles/{role_id}` / 成员详情可改）。`dispatch_worker(task, role?, name?)` 不再因已有活跃 worker 拒绝（非 git 工作区并行除外）；`name` 可选，不传按 `<角色名>-N` 自动编号，任务内唯一；同角色/不同角色的多个实例可并行 working，各自拥有独立 run、worktree、审批与停止控制；`stop_worker(run_id=...)` 停单个实例，不传 `run_id` 停全部活跃实例。
+- **工具与回报**：CoCo 保留 `read / grep / git_diff / git_log / create_role / dispatch_worker`；worker 保留固定工具集（含 `run_build`）与结构化 `report_work` 回报，系统提示词含 `## 你的身份`（`@名字` + 角色设定）、`run_build` 用法、禁止假 `pytest.py` 劫持与步数上限说明。worker 完成/失败后的内部回报带 `worker：@name（角色）` 写入历史；`_pending_report_notes` + 每任务 0.15s 合并窗口与单 scheduler 把多个完成回报合并进一个 CoCo 回合，`_build_supervisor_messages` 注入全部 worker 实例状态与角色并行度，由 CoCo 自然汇报；不再要求 CoCo 调汇报工具生成结果卡。
+- **执行方式**：默认「放手做」，可选「每一步动手都问我」（`ask_each`）：worker 每次 `write/edit/run_tests/run_build` 前挂起审批，多个 worker 可同时挂起审批卡（带 `@名字` 与角色），`POST /api/supervisor/approval` 结算；老板可在每张进度卡按实例停止（仅追加系统行「worker @名字 已停止。」，不注入固定主管话术）。
+- **稳健工具与重试（v0.6.1 修复）**：`run_tests` 探测真正装有 pytest 的解释器（`COCO_PYTHON` → 工作区 `.venv/venv` → `sys.executable` → PATH `python/python3` → `py -3`），用 `-c` 入口在 import 前从 `sys.path` 移除工作区目录防止假 `pytest.py` 劫持，无 pytest 时回退 unittest；`run_build` 默认查找 `build.py/build.bat/build.cmd`，优先选择带 PyInstaller 的解释器（`COCO_BUILD_PYTHON` 可覆盖），受工作区校验、审批、超时与输出截断约束。worker 的长命令（`run_tests/run_build/git_diff/git_log`）走可取消异步子进程，停止/取消/超时时终止整个进程树。`SupervisorEngine` 的 CoCo 与 worker 模型调用共用 provider `retry_policy`（`effective_retry_policy/should_retry/compute_retry_delay`），错误区分超时、HTTP 529、传输错误并带尝试次数；worker 运行字段 `activity` 展示「等待模型响应…」和重试等待，前端进度卡实时显示。worker 接近 `MAX_WORKER_STEPS=40` 时收到收尾提醒，最后一步只提供 `report_work`；未完成者状态为 `limit`（达到步数上限，前端显示「达到步数上限」），内部回报注明汇报可能不完整。
 
 ### 10.2 大白话与数据
 
@@ -134,16 +135,16 @@
 - **内联 SVG 动画**：`web/src/markdown.tsx` 从消息中切出 `<svg>…</svg>`，用 DOMParser 白名单清洗后渲染：允许常见图形/渐变/文本及 SMIL `animate / animateTransform / animateMotion / set`，移除 `script`、`foreignObject`、事件属性、`style`、`href`、`data:`/`javascript:` 与非 `#id` 的 `url()`；非法 SVG 退回纯文本。`.mdsvg` 样式限制最大宽度自适应。
 - **成员面板**：右侧 `RolePanel` 标题为「成员」，像群成员列表一样只显示头像、名字和简介（始终 CoCo，加自定义角色；无自定义角色时只有 CoCo）；有活跃实例的角色行显示「使用中 · N」（同一角色可能同时有多个 worker）。点成员打开 `MemberDetailModal` 查看设定提示词（CoCo 为 `supervisor_prompt` 与老板偏好，自定义角色为 `instructions`）并编辑自定义角色的并行度上限；窄屏由顶部「成员」按钮打开抽屉。
 - **思维链**：`LLM.chat(..., on_delta=...)` 在 `openai-completions` 协议走 SSE 流式解析（`reasoning_content` / `reasoning`、`content`、`tool_calls` 增量，非 SSE JSON 回退）；`SupervisorEngine` 维护仅内存的 transient trace（初始步骤、流式 reasoning、工具步骤如查看文件/搜索/保存角色/安排 worker 干活/正在组织回复、耗时），`_task_view` 输出 `thinking_steps / thinking_reasoning / thinking_elapsed_ms` 并经 WebSocket 推送；`ThinkingTrace` 思考中显示计时/推理尾部/最近步骤，结束后折叠为可展开「思考过程」。
-- **Windows 黑窗口修复**：新增 `src/coco/core/winproc.py` 的 `hidden_process_kwargs()`，Windows 下返回 `creationflags=CREATE_NO_WINDOW`；接入 `domaintools._git` / `domaintools._run_tests`、`worktree._run_git`、`supervisor._git_status_files`、`desktop.py` 的 Edge 回退 `Popen`。frozen 桌面 exe 下 `run_tests` 不再把 GUI exe 当 Python：按 `COCO_PYTHON` → `python` / `python3` → `py -3` 解析真实解释器，找不到时返回明确提示。
+- **Windows 黑窗口修复**：新增 `src/coco/core/winproc.py` 的 `hidden_process_kwargs()`，Windows 下返回 `creationflags=CREATE_NO_WINDOW`；接入 `domaintools._git` / `domaintools._run_tests` / `domaintools._run_build` / 异步子进程、`worktree._run_git`、`supervisor._git_status_files`、`desktop.py` 的 Edge 回退 `Popen`。frozen 桌面 exe 下 `run_tests` 不再把 GUI exe 当 Python：探测带 pytest 的真实解释器并在工作区目录外 import pytest，找不到且无 unittest 测试时返回明确提示；`run_build` 同样不再依赖 PATH 第一个 python 是否有 PyInstaller。
 - 工作空间与对话树：`WorkspaceRegistry`（`$COCO_HOME/workspaces.yaml`）保存已知工作空间，`Runtime` 缓存各工作空间的 `SupervisorEngine` 并附带 `workspaces[].conversations` 摘要；`WorkspaceTree` 组头内联改名/删除，对话行悬停显示重命名/归档/删除，删除有内联确认；测试/桌面冒烟使用隔离 `COCO_HOME`。旧群聊 React 组件不再由根入口加载，旧 REST/WebSocket 与 `RoomEngine` 保持兼容。
 
 ### 10.4 测试与验证
 
-- `tests/test_supervisor.py` 16 项：纯聊天自然回复与无硬闸门直接派工及自然 worker 回报、同角色双 worker 真并发与合并汇报、角色并行度上限/自动命名/重名校验/按实例停止、并行度 API 校验、ask_each 拒绝/允许、重启恢复、旧卡片迁移为历史消息并落盘、API/设置校验与已移除卡片端点、老板偏好与核心提示词、思考链步骤与工具步骤、角色创建/更新与按角色派工、思考强度透传、对话改名/归档/删除与成员提示词暴露、工作空间文件夹选择/改名/删除、工作空间树/复制目录扫描/打开对话、删除当前工作空间前停止 agent；`tests/test_winproc.py` 4 项：Windows 隐藏子进程参数、git/worktree/状态检查调用点、frozen `run_tests` 解释器解析、隐藏窗口执行；`tests/test_llm.py` 流式 reasoning/工具调用增量测试；`tests/test_speech.py` 2 项（语音配置与转写代理）；测试总数 160。
+- `tests/test_supervisor.py` 23 项：纯聊天自然回复与无硬闸门直接派工及自然 worker 回报（含 worker 工具/提示词断言）、同角色双 worker 真并发与合并汇报、角色并行度上限/自动命名/重名校验/按实例停止、并行度 API 校验、ask_each 拒绝/允许、重启恢复、旧卡片迁移为历史消息并落盘、API/设置校验与已移除卡片端点、老板偏好与核心提示词、思考链步骤与工具步骤、角色创建/更新与按角色派工、思考强度透传、对话改名/归档/删除与成员提示词暴露、工作空间文件夹选择/改名/删除、工作空间树/复制目录扫描/打开对话、删除当前工作空间前停止 agent、worker 超时重试与等待反馈、529 重试耗尽可读错误、CoCo 瞬时错误重试与思维链记录、非 git 工作区拒绝并行、步数上限强制收尾与 limit 标记（含模型不配合与配合两种情况）、停止 worker 终止构建进程树；`tests/test_winproc.py` 10 项：Windows 隐藏子进程参数、git/worktree/状态检查调用点、pytest 解释器探测与显式 `COCO_PYTHON`、无解释器提示、隐藏窗口安全命令、假 `pytest.py` 不劫持（同步与异步路径）、pytest 缺失回退 unittest、`run_build` 解释器/隐藏窗口/脚本校验；`tests/test_worktree.py` 新增异步 worktree 生命周期测试；`tests/test_llm.py` 流式 reasoning/工具调用增量与 529/超时/传输错误可读消息测试；`tests/test_speech.py` 2 项（语音配置与转写代理）；测试总数 175。
 - 无头 Edge + 本地假 SSE 模型/假语音服务 52 项检查：纯聊天无卡片、内联 SVG 动画渲染与 `script` 净化、无硬闸门派工与 worker 自然汇报、成员列表与详情弹窗（CoCo 提示词、开发者设定提示词、并行度上限编辑）、同角色两个 worker 并行（@名字/2 个干活中/使用中·2/两个详情入口/合并汇报）、对话改名/归档/删除与归档留存、执行方式快捷菜单、实时/折叠思维链、语音录音与转写回填、语音识别模型设置保存、390px 无横向溢出与成员抽屉；新截图见 `docs/assets/supervisor-chat.png`、`supervisor-worker-report.png`、`supervisor-member-detail.png`、`supervisor-parallel-workers.png`。
-- 未做/限制：无并行多主管；并行 worker 各自独立 worktree/分支，不会自动合并同一文件的并发改动（需在汇报里说明或人工合并）；工人固定工具集无 shell；等老板同意再开工由提示词约束，模型偶尔可能误判；新流程尚无独立 trace 子命令（旧 `coco trace` 只读群账本）；Windows x64 桌面 exe 已随 v0.6.0 GitHub Release 发布。
+- 未做/限制：无并行多主管；并行 worker 各自独立 worktree/分支，不会自动合并同一文件的并发改动（需在汇报里说明或人工合并）；非 git 工作区或无提交仓库只能串行运行 worker；工人固定工具集无任意 shell，构建只能通过受控的 `run_build` 运行工作区构建脚本；等老板同意再开工与汇报节奏由提示词约束，模型偶尔可能误判；新流程尚无独立 trace 子命令（旧 `coco trace` 只读群账本）；Windows x64 桌面 exe 已随 v0.6.1 GitHub Release 发布。
 
-## 11. 界面艺术风格（v0.5.0 起，v0.6.0 延续）
+## 11. 界面艺术风格（v0.5.0 起，v0.6.1 延续）
 
 参考三张设定图（`docs/assets/coco-kv-hero.jpg`、`docs/assets/coco-kv-gate.jpg`、`docs/assets/coco-kv-result.jpg`）重构整套界面视觉：
 

@@ -13,9 +13,13 @@ from coco.core.engine import RoomEngine
 from coco.core.store import WorkspaceStore
 from coco.core.worktree import (
     create_worktree,
+    create_worktree_async,
     is_git_workspace,
+    is_git_workspace_async,
     remove_worktree,
+    remove_worktree_async,
     worktree_has_changes,
+    worktree_has_changes_async,
 )
 from coco.workspace import init_workspace
 
@@ -80,6 +84,26 @@ def test_worktree_lifecycle_isolates_changes(tmp_path: Path) -> None:
     assert not info.path.exists()
     assert info.branch not in _git(root, "branch", "--list").stdout
     assert (root / "README.md").read_text(encoding="utf-8") == "hello\n"
+
+
+def test_async_worktree_lifecycle_isolates_changes(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+
+    async def scenario() -> None:
+        assert await is_git_workspace_async(root) is True
+        info, error = await create_worktree_async(root, "default", "inst-async1", "developer")
+        assert error == ""
+        assert info is not None
+        assert (info.path / "README.md").read_text(encoding="utf-8") == "hello\n"
+        assert await worktree_has_changes_async(info.path) is False
+        (info.path / "notes.txt").write_text("from async worktree\n", encoding="utf-8")
+        assert await worktree_has_changes_async(info.path) is True
+        assert not (root / "notes.txt").exists()
+        assert await remove_worktree_async(root, info.path, info.branch) == ""
+        assert not info.path.exists()
+        assert info.branch not in _git(root, "branch", "--list").stdout
+
+    asyncio.run(scenario())
 
 
 def test_git_repo_without_commit_reports_error(tmp_path: Path) -> None:

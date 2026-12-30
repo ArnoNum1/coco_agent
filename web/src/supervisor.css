@@ -538,12 +538,12 @@
   box-shadow: var(--shadow-sm);
 }
 .sup-worker-card.working { border-color: var(--ok-line); background: #f6f8f1; }
-.sup-worker-card.failed { border-color: var(--bad-line); background: #fbf4f1; }
+.sup-worker-card.failed, .sup-worker-card.limit { border-color: var(--bad-line); background: #fbf4f1; }
 .sup-worker-card.stopped { background: #f4f0e6; }
 .sup-worker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sup-worker-title { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: var(--ink); }
 .sup-worker-title svg { color: var(--sage-deep); }
-.sup-worker-card.failed .sup-worker-title svg { color: var(--bad); }
+.sup-worker-card.failed .sup-worker-title svg, .sup-worker-card.limit .sup-worker-title svg { color: var(--bad); }
 .sup-worker-title .spin { border-color: var(--ok-line); border-top-color: var(--ok); width: 12px; height: 12px; }
 .sup-worker-count { font-size: 10.5px; font-weight: 500; color: var(--muted); }
 .sup-worker-actions { display: flex; gap: 6px; align-items: center; }
@@ -705,7 +705,7 @@
 /* ---------- details modal ---------- */
 .sup-mini-badge { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-left: 8px; vertical-align: middle; background: #e9e3d6; color: var(--ink2); line-height: 1.5; }
 .sup-mini-badge.done, .sup-mini-badge.working { background: var(--ok-soft); color: var(--ok); }
-.sup-mini-badge.failed { background: var(--bad-soft); color: var(--bad); }
+.sup-mini-badge.failed, .sup-mini-badge.limit { background: var(--bad-soft); color: var(--bad); }
 .sup-mini-badge.stopped { background: #e9e3d6; color: var(--muted); }
 .sup-details { display: flex; flex-direction: column; gap: 16px; }
 .sup-detail-block { display: flex; flex-direction: column; gap: 6px; }
